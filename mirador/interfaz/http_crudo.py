@@ -1,0 +1,208 @@
+# Herramientas para pasar peticiones/respuestas a texto "crudo" (como en Burp),
+# leer ese texto de vuelta y reenviarlo. Lo usan el detalle, el Repeater y el Fuzzer.
+#
+# Formato del texto de una petición:
+#
+#   POST https://ejemplo.com/login?x=1      <- método y URL COMPLETA
+#   Content-Type: application/json          <- headers, uno por línea
+#   Cookie: sesion=abc
+#                                           <- línea vacía
+#   {"usuario": "test"}                     <- body
+
+import json
+import shlex
+import time
+
+import httpx
+
+from mirador.guardado import db
+
+# Más que esto no se muestra en pantalla (el navegador se pone lento)
+LIMITE_PANTALLA = 200_000
+
+# Headers que NO reenviamos tal cual:
+# - content-length / transfer-encoding: httpx los recalcula (si editás el body,
+#   el largo viejo estaría mal)
+# - accept-encoding: httpx pone uno que sabe descomprimir (sin brotli instalado,
+#   una respuesta "br" quedaría ilegible)
+# - proxy-connection / connection: son del salto al proxy, no del servidor
+HEADERS_IGNORADOS = {
+    "content-length", "transfer-encoding", "accept-encoding",
+    "proxy-connection", "connection",
+}
+
+
+def body_a_texto(body, recortar=True) -> str:
+    """Convierte un body (bytes) a texto para mostrarlo/editarlo."""
+    if not body:
+        return ""
+    if b"\x00" in body[:2000]:
+        return f"[contenido binario: {len(body)} bytes, no se muestra]"
+    texto = body.decode("utf-8", errors="replace")
+    if recortar and len(texto) > LIMITE_PANTALLA:
+        texto = texto[:LIMITE_PANTALLA] + f"\n\n[... recortado: {len(body)} bytes en total]"
+    return texto
+
+
+def headers_a_texto(headers_json) -> str:
+    """Los headers se guardan como JSON [[nombre, valor], ...] -> líneas 'Nombre: valor'."""
+    if not headers_json:
+        return ""
+    return "\n".join(f"{nombre}: {valor}" for nombre, valor in json.loads(headers_json))
+
+
+def texto_peticion(fila, recortar=True) -> str:
+    """Arma el texto crudo de una petición guardada en la base."""
+    cabeza = f"{fila['metodo']} {fila['url']}\n{headers_a_texto(fila['req_headers'])}"
+    return f"{cabeza}\n\n{body_a_texto(fila['req_body'], recortar)}"
+
+
+def texto_respuesta(fila) -> str:
+    """Arma el texto crudo de la respuesta guardada (o avisa si no llegó)."""
+    if fila["status"] is None:
+        return "(todavía no llegó respuesta, o la conexión falló)"
+    cabeza = f"HTTP {fila['status']}\n{headers_a_texto(fila['resp_headers'])}"
+    return f"{cabeza}\n\n{body_a_texto(fila['resp_body'])}"
+
+
+def body_binario(body) -> bool:
+    """True si el body no se puede pasar como texto en la línea de comandos."""
+    if not body:
+        return False
+    if b"\x00" in body:
+        return True
+    try:
+        body.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    return False
+
+
+def a_curl(fila) -> str:
+    """Arma el comando curl (para bash) de una petición guardada en la base.
+    Un body binario no entra en el comando: se deja afuera (ver body_binario)."""
+    # -i: muestra los headers de la respuesta  -k: como verify=False al reenviar
+    # -g: no interpreta [] ni {} de la URL  --path-as-is: no "limpia" los ../
+    partes = ["curl -i -k -g --path-as-is"]
+    # curl se queda esperando el body si se le pide HEAD con -X
+    partes.append("-I" if fila["metodo"] == "HEAD" else f"-X {shlex.quote(fila['metodo'])}")
+    partes.append(shlex.quote(fila["url"]))
+
+    con_content_type = False
+    for nombre, valor in json.loads(fila["req_headers"]):
+        # Los mismos que no reenvía el Repeater, más los pseudo-headers de HTTP/2
+        if nombre.lower() in HEADERS_IGNORADOS or nombre.startswith(":"):
+            continue
+        con_content_type = con_content_type or nombre.lower() == "content-type"
+        # Para curl, "Nombre:" significa "sacá ese header"; vacío se escribe "Nombre;"
+        partes.append("-H " + shlex.quote(f"{nombre}: {valor}" if valor else f"{nombre};"))
+
+    comando = " ".join(partes)
+
+    body = fila["req_body"]
+    if not body or body_binario(body):
+        return comando
+    if not con_content_type:
+        # Sin esto, curl agregaría su propio Content-Type de formulario
+        comando += " -H 'Content-Type:'"
+    # El body entra por la entrada estándar (@-) y no como argumento: en Windows,
+    # curl recibiría mal los acentos y Git Bash cambiaría textos como /etc/passwd.
+    # Va todo en una línea: Chrome cambia \n por \r\n al copiar y rompería el comando.
+    return f"printf %s {_comillas_bash(body.decode('utf-8'))} | {comando} --data-binary @-"
+
+
+def _comillas_bash(texto) -> str:
+    """Escribe un texto como $'...' de bash, con los saltos de línea escapados."""
+    for original, escapado in (("\\", "\\\\"), ("'", "\\x27"), ("\n", "\\n"), ("\r", "\\r")):
+        texto = texto.replace(original, escapado)
+    return f"$'{texto}'"
+
+
+def parsear(texto: str):
+    """Lee el texto crudo y devuelve (metodo, url, headers, body).
+    Lanza ValueError con un mensaje claro si el formato está mal."""
+    texto = texto.replace("\r\n", "\n")
+    cabeza, _, body = texto.partition("\n\n")
+    lineas = cabeza.split("\n")
+
+    primera = lineas[0].split()
+    if len(primera) < 2:
+        raise ValueError("La primera línea tiene que ser: MÉTODO URL  (ej: GET https://sitio.com/)")
+    metodo, url = primera[0].upper(), primera[1]
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("La URL tiene que ser completa, empezando con http:// o https://")
+    # Si alguien dejó " HTTP/1.1" al final de la línea, se ignora (primera[2])
+
+    headers = []
+    for linea in lineas[1:]:
+        if not linea.strip():
+            continue
+        # Los pseudo-headers de HTTP/2 (":authority", etc.) no se mandan
+        if linea.startswith(":") or ":" not in linea:
+            continue
+        nombre, _, valor = linea.partition(":")
+        headers.append((nombre.strip(), valor.strip()))
+
+    return metodo, url, headers, body
+
+
+def armar_edicion(texto_editado: str, texto_original: str, body_original):
+    """Compara la caja de Intercept con la petición como llegó.
+    Devuelve None si no cambió nada, o (metodo, url, headers, body_en_bytes).
+    Lanza ValueError si el texto editado está mal escrito."""
+    nueva = parsear(texto_editado)
+    original = parsear(texto_original)
+    if nueva == original:
+        return None
+    metodo, url, headers, body = nueva
+    if body == original[3]:
+        # Body sin tocar: van los bytes originales. Así un body binario o
+        # recortado en pantalla sale entero, y no como el texto que se ve.
+        contenido = body_original
+    else:
+        contenido = body.encode("utf-8")
+    return metodo, url, headers, contenido
+
+
+async def enviar(texto: str, origen: str, timeout=30.0) -> dict:
+    """Envía la petición escrita en 'texto' directo al servidor (NO pasa por
+    el proxy) y la guarda en la base con su origen ("repeater" o "fuzzer").
+    Devuelve un diccionario con el resultado, o con 'error' si algo falló."""
+    try:
+        metodo, url, headers, body = parsear(texto)
+    except ValueError as error:
+        return {"error": str(error)}
+
+    headers = [(n, v) for n, v in headers if n.lower() not in HEADERS_IGNORADOS]
+    contenido = body.encode("utf-8") or None
+
+    # Se guarda antes de enviar: si la conexión falla, queda sin status (como en el proxy)
+    con = db.conectar()
+    try:
+        id_peticion = db.guardar_peticion(con, metodo, url, headers, contenido, origen)
+    finally:
+        con.close()
+
+    inicio = time.perf_counter()
+    try:
+        # verify=False: en bug bounty muchas veces hay certificados raros
+        # follow_redirects=False: como Burp, queremos ver el 302 tal cual
+        async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=timeout) as cliente:
+            r = await cliente.request(metodo, url, headers=headers, content=contenido)
+    except httpx.HTTPError as error:
+        return {"error": f"{type(error).__name__}: {error}"}
+
+    milis = int((time.perf_counter() - inicio) * 1000)
+    con = db.conectar()
+    try:
+        db.guardar_respuesta(con, id_peticion, r.status_code, r.headers.multi_items(), r.content)
+    finally:
+        con.close()
+
+    lineas = "\n".join(f"{n}: {v}" for n, v in r.headers.multi_items())
+    return {
+        "status": r.status_code,
+        "largo": len(r.content),
+        "milis": milis,
+        "texto": f"HTTP {r.status_code} {r.reason_phrase}\n{lineas}\n\n{body_a_texto(r.content)}",
+    }

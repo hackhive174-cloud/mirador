@@ -1,0 +1,29 @@
+__pycache__/
+*.pyc
+# Entornos separados (motor, interfaz, objetivo): no van a git
+.venv/
+.venv-*/
+# La base de datos tiene tráfico real (cookies, tokens): nunca subirla.
+# Se ignora toda la carpeta (la base se crea sola al arrancar)
+datos/
+# Backups de la base (ver PRUEBAS.md): también tienen tráfico real
+backups/
+*.db
+*.db-*
+# Perfiles de navegador (tienen cookies y sesiones). Hoy están fuera de
+# esta carpeta (C:\mirador-chrome y el perfil "mirador" de Firefox), pero por si se mueven
+mirador-chrome/
+perfiles/
+perfil-*/
+# Carpeta interna que crea NiceGUI
+.nicegui/
+# Certificado autofirmado que genera el servidor objetivo para HTTPS
+objetivo/certs/
+# Cualquier certificado o clave privada (por si se generan fuera de objetivo/certs/)
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+# Variables de entorno locales
+.env

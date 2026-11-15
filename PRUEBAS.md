@@ -1,0 +1,1345 @@
+# PRUEBAS — checklist de mirador
+
+Todo en **PowerShell**, parado en la carpeta del proyecto (`...\Apps\mirador`).
+Vas a usar **dos terminales**: una para el motor y otra para la interfaz.
+
+> Si `Activate.ps1` da error de permisos, corré una vez:
+> `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+
+---
+
+## Preparación (siempre, antes de probar los pasos 3 a 6)
+
+**Terminal 1 — MOTOR**
+```powershell
+.\.venv-motor\Scripts\Activate.ps1
+py -m mirador.motor
+```
+- [ ] Ves `HTTP(S) proxy listening at *:8080`.
+
+**Terminal 2 — INTERFAZ**
+```powershell
+.\.venv-interfaz\Scripts\Activate.ps1
+py -m mirador.interfaz
+```
+- [ ] Ves `NiceGUI ready to go on http://127.0.0.1:8081`.
+- [ ] Abrís **http://127.0.0.1:8081** en el navegador y aparece la barra "mirador" con las
+      pestañas **Historial / Repeater / Fuzzer**.
+
+**Terminal 3 — para generar tráfico** (una PowerShell común, sin entorno)
+```powershell
+curl.exe -x http://127.0.0.1:8080 "http://httpbin.org/get?q=hola&pagina=1"
+curl.exe -x http://127.0.0.1:8080 -X POST -H "Content-Type: application/x-www-form-urlencoded" -d "usuario=ana&clave=123" "http://httpbin.org/post"
+```
+
+---
+
+## Paso 3 — Tabla en vivo
+
+- [ ] En la pestaña **Historial** hay una tabla con columnas `★ / # / Hora / Origen / Método / URL / Status / Largo` y un tacho al final.
+- [ ] Las peticiones de la Terminal 3 aparecen **solas**, sin recargar (tarda ~1 segundo).
+- [ ] Mandá otro `curl` de los de arriba: aparece una fila nueva arriba de todo.
+- [ ] Escribí `post` en "Filtrar": quedan solo las que dicen post.
+- [ ] Clickeá el encabezado `Status` o `Largo`: la tabla se ordena.
+
+## Paso 4 — Detalle
+
+- [ ] Clickeá una fila. Debajo de la tabla aparece:
+  - el título `#N  [origen]  MÉTODO URL (fecha)`,
+  - a la izquierda **Petición** (método+URL, headers, línea vacía, body),
+  - a la derecha **Respuesta** (`HTTP 200`, headers, línea vacía, body).
+- [ ] En la fila del POST, la petición muestra el body `usuario=ana&clave=123`.
+- [ ] Se habilitan los botones **Enviar al Repeater** y **Enviar al Fuzzer**.
+
+## Paso 5 — Repeater
+
+- [ ] Con el POST seleccionado, apretá **Enviar al Repeater**: salta a la pestaña Repeater
+      con la petición cargada a la izquierda.
+- [ ] Cambiá `usuario=ana` por `usuario=pepe` y apretá **Enviar**.
+- [ ] Arriba ves `Status 200 · N bytes · N ms` y a la derecha la respuesta;
+      en el JSON de httpbin, dentro de `"form"`, aparece `"usuario": "pepe"`.
+- [ ] Probá un error: cambiá la URL por `http://no-existe.invalid/` y Enviar →
+      ves `Error: ConnectError: ...` (no se cuelga).
+- [ ] Probá escribir a mano en la caja (borrá todo):
+  ```
+  GET https://httpbin.org/headers
+  X-Prueba: mirador
+
+  ```
+  → la respuesta muestra `"X-Prueba": "mirador"`.
+
+## Paso 6 — Fuzzer
+
+**Prueba A: parámetro de la URL**
+- [ ] En Historial, clickeá la fila `GET .../get?q=hola&pagina=1` → **Enviar al Fuzzer**.
+- [ ] En "Parámetro" elegí `q (URL)`: en la plantilla queda `q=§hola§`.
+- [ ] En "Valores" poné, uno por línea:
+  ```
+  test
+  <script>
+  ' OR 1=1--
+  ```
+- [ ] Apretá **Iniciar**. La tabla de abajo se va llenando:
+      fila `0` = `hola (original)` y filas 1, 2, 3 con status, largo y ms.
+- [ ] Clickeá una fila de resultados: se abre una ventana con la respuesta completa;
+      con "URL-encodear" activado, en `"args"` ves el valor tal cual (httpbin lo decodifica).
+
+**Prueba B: marca a mano + status distintos**
+- [ ] Borrá la plantilla y escribí:
+  ```
+  GET http://httpbin.org/status/§200§
+
+  ```
+- [ ] Valores: `200`, `404`, `500` (uno por línea) → **Iniciar**.
+- [ ] Los status de los resultados son 200, 404 y 500. Ordená por `Status` clickeando el encabezado.
+
+**Prueba C: errores de uso**
+- [ ] Sin marcas `§` en la plantilla → aviso "Tiene que haber exactamente 2 marcas".
+- [ ] Lista de valores vacía → aviso "Poné al menos un valor".
+- [ ] Con una lista larga, **Detener** frena a mitad y dice `detenido: N resultados`.
+
+## A1 — Origen en el Historial
+
+- [ ] Las peticiones que ya tenías aparecen con Origen `proxy`.
+- [ ] Mandá algo desde el **Repeater**: en Historial aparece una fila nueva con Origen `repeater`.
+- [ ] Corré el **Fuzzer** con 2 valores: aparecen 3 filas con Origen `fuzzer` (la original + los 2).
+- [ ] Escribí `fuzzer` en "Filtrar": quedan solo esas.
+- [ ] Clickeá una de esas filas: el título del detalle dice `[fuzzer]` y se ve la respuesta guardada.
+
+---
+
+## Antes de probar A2 y A3 (obligatorio)
+
+1. Cerrá las **dos ventanas negras**: `Ctrl+C` en cada una (si pregunta, `S`). Si no, seguís viendo la versión vieja.
+2. Doble clic en **`mirador.bat`**.
+3. En el panel `http://127.0.0.1:8081`, apretá **`F5`**.
+4. Tiene que verse: una columna nueva **★** a la izquierda, el interruptor **Solo marcadas ★**
+   junto al filtro, y el botón **Copiar como curl** (apagado hasta elegir una fila).
+5. No hace falta borrar nada: tus peticiones siguen ahí y la columna nueva se agrega sola.
+
+## A2 — Copiar como curl
+
+**Prueba A: una petición GET**
+- [ ] Clickeá cualquier fila `GET` del Historial: se pone azul y se enciende **Copiar como curl**.
+- [ ] Apretá **Copiar como curl**: sale el aviso verde `Comando curl copiado`.
+- [ ] Abrí **Git Bash** (no PowerShell, ver dudas), clic derecho → **Paste** y Enter.
+- [ ] Ves la respuesta: arriba `HTTP/...` con los headers y debajo el contenido.
+
+**Prueba B: una petición con body**
+- [ ] En el **Repeater**, borrá todo y escribí (dejando la línea vacía antes del body):
+  ```
+  POST https://httpbin.org/post
+  Content-Type: application/json
+
+  {"nombre": "ñandú", "dijo": "it's $HOME"}
+  ```
+- [ ] Apretá **Enviar**. Volvé a **Historial** y clickeá esa fila (Origen `repeater`).
+- [ ] **Copiar como curl**, pegalo en Git Bash y Enter.
+- [ ] En la respuesta, `"data"` trae el mismo JSON. `ñandú` puede verse escapado como
+      `ñandú`: es correcto. `$HOME` sigue escrito tal cual, sin cambiarse por tu carpeta.
+
+**Prueba C: errores**
+- [ ] Una petición con body binario (si tenés alguna: en el detalle dice `[contenido binario...]`):
+      el aviso naranja dice `Copiado, pero SIN el body`.
+
+## A3 — Marcar peticiones
+
+**Prueba A: marcar**
+- [ ] En Historial, clickeá la **estrella gris** de una fila: se pone **naranja** al instante.
+- [ ] El detalle de abajo **no cambia** y la fila **no** se pone azul (la estrella solo marca).
+- [ ] Clickeá en otra parte de esa fila: ahora sí se pone azul y se ve el detalle.
+- [ ] Clickeá de nuevo la estrella: vuelve a gris. Dejala naranja y marcá 2 filas más.
+
+**Prueba B: convive con el refresco**
+- [ ] Navegá algo en el Chrome de mirador para que entren peticiones nuevas.
+- [ ] Las estrellas y el azul siguen en **las mismas peticiones** (mirá el número `#`), aunque bajen de lugar.
+
+**Prueba C: filtro**
+- [ ] Prendé **Solo marcadas ★**: quedan solo tus 3 filas y el contador dice `3 marcadas (máx. 500)`.
+- [ ] Navegá más: las peticiones nuevas **no** aparecen mientras esté prendido.
+- [ ] Escribí parte de una URL en "Filtrar": se combina con el interruptor. Borrá el texto.
+- [ ] Sacale la estrella a una: desaparece de la lista, y el contador dice `2 marcadas`.
+- [ ] Apagá el interruptor: vuelve toda la tabla.
+
+**Prueba D: sobrevive a reiniciar**
+- [ ] Cerrá las dos ventanas negras con `Ctrl+C` y abrí `mirador.bat` otra vez.
+- [ ] Apretá `F5` y prendé **Solo marcadas ★**: siguen tus marcas.
+
+**Prueba E: que no se haya roto nada**
+- [ ] Clickeá el encabezado **★** dos veces: las marcadas quedan arriba.
+- [ ] Ordená por `Status`, y filtrá por `post`: funcionan como antes.
+- [ ] Mandá algo desde el Repeater: aparece con Origen `repeater`.
+
+---
+
+## B1 — Scope (filtrar por dominio)
+
+> ⚠️ **Desde la Fase 3 el campo de texto "Scope" ya no existe:** se reemplazó por reglas de
+> incluir/excluir en la pestaña **Scope**. Lo que tenías escrito se pasó solo a reglas de
+> incluir `*.dominio` (así se mantiene que incluya los subdominios). Las pruebas de abajo son
+> de la versión vieja: usá las de la **Fase 3**.
+
+**Antes de empezar**
+1. Cerrá las dos ventanas negras con `Ctrl+C` y abrí `mirador.bat`.
+2. En el panel, apretá `F5`.
+3. Junto al filtro tienen que verse el interruptor **Solo scope** y el campo **Scope (ej: ejemplo.com, otro.com)**.
+
+**Prueba A: aviso de scope vacío**
+- [ ] Con el campo Scope vacío, prendé **Solo scope**.
+- [ ] La tabla queda vacía y al lado dice `Scope vacío: escribí al menos un dominio`.
+
+**Prueba B: filtrar**
+- [ ] En el campo Scope escribí `example.com` y esperá medio segundo.
+- [ ] Quedan solo las peticiones de ese dominio y sus subdominios (ej: `mu.example.com`).
+      No queda ninguna de Google.
+- [ ] El contador dice `N peticiones en scope (máx. 500)`.
+- [ ] Navegá por ese sitio en el Chrome de mirador: las peticiones nuevas aparecen solas.
+- [ ] Navegá por otro sitio (ej: `example.org`): esas **no** aparecen.
+
+**Prueba C: que no se pierde nada**
+- [ ] Apagá **Solo scope**: vuelve toda la tabla, incluida la de `example.org`.
+
+**Prueba D: varios dominios y formatos**
+- [ ] Escribí `example.com, example.org` y prendé **Solo scope**: se ven los dos.
+- [ ] Escribí `*.example.org`: se ven los de example.org.
+- [ ] Pegá `https://www.example.org/wiki/Hola`: solo se ven los de `www.example.org`.
+
+**Prueba E: junto con lo demás**
+- [ ] Con **Solo scope** prendido, clickeá una fila: se pone azul y se ve el detalle.
+- [ ] Clickeá **Copiar como curl**: sale el aviso verde.
+- [ ] Ponele estrella a una fila y prendé también **Solo marcadas ★**: queda solo esa,
+      y el contador dice `1 marcadas en scope (máx. 500)`. Apagá **Solo marcadas ★**.
+- [ ] Mandá esa fila al **Repeater** y apretá **Enviar**: en Historial aparece con Origen `repeater`.
+- [ ] Escribí algo en "Filtrar": se suma al scope. Borralo.
+
+**Prueba F: sobrevive a reiniciar**
+- [ ] Cerrá las dos ventanas negras con `Ctrl+C`, abrí `mirador.bat` y apretá `F5`.
+- [ ] El campo Scope sigue con tu dominio. **Solo scope** arranca apagado: es a propósito.
+
+---
+
+## Borrar historial
+
+> ⚠️ Esto borra de verdad y **no se puede deshacer**. Si querés guardar lo que hay ahora,
+> primero hacé un backup con el comando de **Fase 0 → Parte 3** (más abajo).
+> Hacé la Prueba C solo cuando quieras vaciar la base. Las pruebas A y B usan filas sueltas.
+
+**Antes de empezar**
+1. Cerrá las dos ventanas negras con `Ctrl+C` y abrí `mirador.bat`.
+2. En el panel, apretá `F5`.
+3. Tiene que verse el botón rojo **Limpiar todo** arriba a la derecha y un **tacho** al final de cada fila.
+
+**Prueba A: borrar una fila, cancelando primero**
+- [ ] Anotá el `#` de una fila que no te importe y clickeá su **tacho**.
+- [ ] Sale la ventana `¿Borrar la petición #N? No se puede deshacer.` La fila **no** se pone azul.
+- [ ] Apretá **Cancelar**: la fila sigue ahí.
+- [ ] Clickeá el tacho otra vez y apretá `Esc`: la fila sigue ahí.
+- [ ] Clickeá el tacho otra vez y apretá **Borrar**: la fila desaparece y sale el aviso
+      verde `Petición #N borrada`.
+- [ ] Esperá 3 segundos: **no** vuelve.
+
+**Prueba B: el resaltado y el detalle**
+- [ ] Clickeá una fila (queda azul) y borrá **otra** con su tacho: la azul sigue azul y el detalle no cambia.
+- [ ] Borrá la fila azul con su tacho: desaparece, el detalle queda vacío y se apagan
+      los botones **Enviar al Repeater**, **Enviar al Fuzzer** y **Copiar como curl**.
+
+**Prueba C: Limpiar todo**
+- [ ] Ponele estrella a una fila y clickeá **Limpiar todo**.
+- [ ] La ventana dice cuántas se van a borrar y cuántas tienen estrella, por ejemplo
+      `Se van a borrar 478 peticiones (1 con estrella)...`
+- [ ] Apretá **Cancelar**: no pasa nada.
+- [ ] Escribí algo en "Filtrar" y clickeá de nuevo **Limpiar todo** → **Borrar**: se borra
+      **todo**, también lo que el filtro ocultaba. Sale el aviso verde `Historial borrado`.
+- [ ] Borrá el texto de "Filtrar": la tabla sigue vacía y el contador dice `0 peticiones`.
+- [ ] Clickeá **Limpiar todo** otra vez: sale el aviso `El historial ya está vacío`, sin ventana.
+
+**Prueba D: que sigue capturando**
+- [ ] Navegá en el Chrome de mirador: entran peticiones nuevas, y su `#` sigue desde el último
+      (no vuelve a 1): es a propósito.
+- [ ] El campo **Scope** sigue con tu dominio: no se borra.
+
+**Prueba E: borrado de verdad**
+- [ ] Cerrá las dos ventanas negras con `Ctrl+C`, abrí `mirador.bat` y apretá `F5`: lo borrado no vuelve.
+- [ ] Mirá `datos/mirador.db`: después de Limpiar todo pesa mucho menos que antes.
+
+---
+
+## Interceptar
+
+> **Para volver a navegar normal:** apagá el interruptor **Interceptar**, arriba a la derecha.
+> Se ve desde cualquier pestaña, y al apagarlo se sueltan todas las peticiones frenadas.
+> Si el panel no responde, cerrá las dos ventanas negras con `Ctrl+C` y abrí `mirador.bat`:
+> el motor siempre arranca con Interceptar apagado.
+
+**Antes de empezar**
+1. Cerrá las **dos** ventanas negras con `Ctrl+C`. Hay que reiniciar también el motor: sin eso,
+   el interruptor no frena nada.
+2. Doble clic en **`mirador.bat`**.
+3. En el panel `http://127.0.0.1:8081`, apretá **`F5`**.
+4. Tiene que verse una pestaña nueva **Intercept**, entre Historial y Repeater, y el
+   interruptor **Interceptar** apagado, arriba a la derecha.
+
+**Prueba A: apagado, todo normal**
+- [ ] Con el interruptor apagado, navegá a `https://example.com` en el Chrome de mirador: carga normal.
+- [ ] La petición aparece en **Historial** con su status, como siempre.
+
+**Prueba B: frenar y Soltar**
+- [ ] En el panel, andá a la pestaña **Intercept** y prendé **Interceptar**. El aviso dice
+      `Interceptar prendido: la próxima petición va a aparecer acá.`
+- [ ] En el Chrome de mirador, entrá a `https://example.org`: la página queda **cargando**.
+- [ ] En **Intercept** aparece la cola, la primera fila azul y abajo la petición completa.
+      Sobre la pestaña se ve un **numerito rojo** con la cantidad frenada.
+- [ ] Puede haber varias: Chrome manda también peticiones suyas, sobre todo de Google.
+- [ ] Clickeá la fila de `example.org` y apretá **Soltar** (verde).
+- [ ] La fila sale de la cola y la página carga en Chrome. Si pide más cosas, también se frenan:
+      soltalas de a una.
+
+**Prueba C: Descartar**
+- [ ] Con Interceptar prendido, entrá a `https://example.net`.
+- [ ] Clickeá esa fila en la cola y apretá **Descartar** (rojo).
+- [ ] Chrome muestra un error de conexión (la página no carga): es lo esperado.
+- [ ] En **Historial**, esa fila dice `descartada` en Status.
+
+**Prueba D: cola de varias**
+- [ ] Con Interceptar prendido, abrí 3 pestañas en el Chrome de mirador: `https://example.com/1`,
+      `https://example.com/2` y `https://example.com/3`.
+- [ ] Las 3 aparecen en la cola, con la más vieja arriba, y el numerito sube.
+- [ ] Clickeá la del medio: abajo se ve esa. **Soltala**: salen solo esa, las otras siguen frenadas.
+- [ ] Al quedar una menos, se elige sola la más vieja que queda.
+
+**Prueba E: apagar suelta todo**
+- [ ] Dejá algunas frenadas y apagá **Interceptar**.
+- [ ] La cola se vacía, el numerito desaparece y las páginas cargan solas.
+- [ ] Navegá: todo pasa normal, sin frenarse.
+
+**Prueba F: frenada en el Historial**
+- [ ] Prendé **Interceptar** y entrá a `https://example.org/borrar`.
+- [ ] En **Historial**, esa fila dice `frenada` en Status.
+- [ ] Borrala con su **tacho** → **Borrar**: sale de la cola, y en Chrome da error: no salió.
+
+**Prueba G: lo que ya andaba**
+- [ ] Con Interceptar **apagado**: clickeá una fila (se pone azul), ponele estrella y probá
+      **Copiar como curl**, **Solo scope** y el tacho.
+- [ ] Con Interceptar **prendido**, mandá algo desde el **Repeater**: sale directo, sin frenarse.
+
+**Prueba H: siempre arranca apagado**
+- [ ] Prendé **Interceptar** y cerrá las dos ventanas negras con `Ctrl+C`.
+- [ ] Abrí `mirador.bat` y apretá `F5`: el interruptor está **apagado**.
+
+---
+
+## Match & Replace (pestaña Reglas)
+
+> Las reglas actúan en **todos los sitios** que pasan por el proxy. No pongas tokens ni
+> cookies en una regla: se mandarían a cualquier sitio donde la regla coincida.
+> Al terminar de probar, apagá o borrá las reglas.
+
+**Antes de empezar (obligatorio)**
+1. Cerrá las **dos** ventanas negras con `Ctrl+C`. Sin esto, el motor no captura bien (ver el punto 39).
+2. Doble clic en **`mirador.bat`**.
+3. En el panel `http://127.0.0.1:8081`, apretá **`F5`**.
+4. Tiene que verse una pestaña nueva **Reglas**, a la derecha de Fuzzer.
+5. Navegá a `https://example.com` en el Chrome de mirador y confirmá que aparece en **Historial**.
+
+**Prueba A: cambiar el User-Agent (tu ejemplo)**
+- [ ] En **Reglas** dejá **Dónde** en `Header`.
+- [ ] En **Busca** escribí `User-Agent: .*`
+- [ ] En **Reemplaza por** escribí `User-Agent: mirador`
+- [ ] Tildá **Regex** y apretá **Agregar**: aparece la regla con su interruptor verde.
+- [ ] En el Chrome de mirador, entrá a `https://httpbin.org/headers`.
+- [ ] En la página, `"User-Agent"` dice `mirador`.
+- [ ] En **Historial**, esa fila dice `proxy (regla)` en Origen.
+- [ ] Clickeala: el título dice `modificada por regla`, y abajo se ve `mirador` en el header.
+
+**Prueba B: desactivar sin reiniciar**
+- [ ] Apagá el interruptor de la regla y recargá httpbin con `F5` en el Chrome de mirador.
+- [ ] Vuelve el User-Agent de Chrome, y esa fila dice solo `proxy`.
+- [ ] Prendé el interruptor, recargá: dice `mirador` de nuevo.
+- [ ] Borrá la regla con el **tacho** (borra sin preguntar). Recargá: vuelve el de Chrome.
+
+**Prueba C: reemplazar en la URL, sin regex**
+- [ ] Agregá una regla: **Dónde** `URL`, **Busca** `/headers`, **Reemplaza por** `/ip`, Regex sin tildar.
+- [ ] En el Chrome de mirador, entrá a `https://httpbin.org/headers`.
+- [ ] La página muestra tu IP (`"origin"`), no los headers. En Historial, la URL dice `/ip`.
+- [ ] Borrá la regla.
+
+**Prueba D: reemplazar en el body**
+- [ ] Agregá una regla: **Dónde** `Body`, **Busca** `ana`, **Reemplaza por** `pepe`.
+- [ ] En el Chrome de mirador, abrí `https://httpbin.org/forms/post`, escribí `ana` en
+      **Customer name** y apretá **Submit order**.
+- [ ] En la respuesta, `"custname"` dice `pepe`.
+- [ ] Borrá la regla.
+
+**Prueba E: errores de uso**
+- [ ] Apretá **Agregar** con **Busca** vacío: aviso `Escribí qué tiene que buscar la regla.`
+- [ ] Tildá **Regex**, escribí `(` en **Busca** y **Agregar**: aviso `La regex está mal escrita`.
+- [ ] Destildá **Regex** y dejá los campos vacíos.
+
+**Prueba F: junto con Intercept**
+- [ ] Agregá de nuevo la regla de User-Agent de la Prueba A y prendé **Interceptar**.
+- [ ] Entrá a `https://httpbin.org/headers`: en la pestaña **Intercept**, la petición ya
+      muestra el User-Agent cambiado. **Soltala**.
+- [ ] Apagá **Interceptar** y borrá la regla.
+
+**Prueba G: sobrevive a reiniciar**
+- [ ] Agregá una regla, cerrá las dos ventanas negras con `Ctrl+C` y abrí `mirador.bat`.
+- [ ] Apretá `F5` y andá a **Reglas**: la regla sigue, en el mismo estado. Borrala.
+
+**Prueba H: lo que ya andaba**
+- [ ] Sin reglas: navegá y mirá que en Historial el Origen dice `proxy`.
+- [ ] Probá el Repeater y el Fuzzer, el resaltado, la estrella, **Copiar como curl** y **Solo scope**.
+
+---
+
+## Fase 0 — Consolidación
+
+Resumen de lo que hice (2/11/2026):
+1. **git:** repo propio en la carpeta `mirador`, `.gitignore` nuevo y primer commit.
+2. **Servidor objetivo:** carpeta `objetivo/` con un Flask local, su entorno `.venv-objetivo` y 9 tests.
+3. **Backup:** comando de PowerShell para copiar la base con fecha (abajo).
+
+No toqué el motor, la interfaz ni `datos/mirador.db`.
+
+### Parte 1 — git
+
+**Qué quedó**
+- `git init` en `...\Apps\mirador`, rama `main`.
+- `.gitignore` ignora: `.venv-*/` (los tres entornos), `datos/` entera, `backups/`, `*.db`,
+  perfiles de navegador (`mirador-chrome/`, `perfiles/`, `perfil-*/`), `.nicegui/` y
+  `objetivo/certs/`.
+- Primer commit: `Estado inicial de mirador (antes de la Fase 0)`, con el código, `SPEC.md`,
+  `PRUEBAS.md`, `README.md`, `mirador.bat` y los requirements.
+- Un segundo commit con todo lo de la Fase 0.
+
+**Cómo lo verificás** (PowerShell, parado en `...\Apps\mirador`)
+```powershell
+git log --oneline
+git status
+git ls-files | Select-String -SimpleMatch "datos", "venv", "mirador.db"
+git check-ignore -v datos/mirador.db .venv-motor .venv-interfaz .venv-objetivo
+```
+- [ ] `git log` muestra 4 commits (el inicial y tres de la Fase 0).
+- [ ] `git status` dice `nothing to commit, working tree clean`.
+- [ ] El `Select-String` no muestra **nada** (ni la base ni los entornos están en git).
+- [ ] `check-ignore` muestra una línea por cada uno (la regla del `.gitignore` que lo ignora).
+
+### Parte 2 — Servidor objetivo local (Flask)
+
+**Instalación** (ya la hice yo; solo si borrás `.venv-objetivo`):
+```powershell
+py -m venv .venv-objetivo
+.\.venv-objetivo\Scripts\python.exe -m pip install -r objetivo\requirements.txt
+```
+
+**Comando para arrancarlo** (una terminal nueva, parado en `...\Apps\mirador`):
+```powershell
+# HTTP  -> http://127.0.0.1:5000
+.\.venv-objetivo\Scripts\python.exe -m objetivo
+
+# HTTPS -> https://127.0.0.1:5443  (otra terminal; certificado autofirmado)
+.\.venv-objetivo\Scripts\python.exe -m objetivo --https
+```
+Para otro puerto: `--puerto 5050`. Se apaga con `Ctrl+C`. Escucha **solo** en `127.0.0.1`.
+
+**Endpoints**
+| Ruta | Qué hace |
+|---|---|
+| `/` | Página con links a todo |
+| `/login` | GET: formulario. POST con `usuario=admin` y `clave=admin123` → 200 + cookie `sesion`. Clave mala → 401 |
+| `/reflejar?q=hola` | Devuelve en JSON los parámetros de la URL (y el formulario / body si es POST) |
+| `/headers` | Devuelve en JSON los headers que llegaron |
+| `/cookies` | Setea `visitas` (contador), `preferencia`, `rastreo` + una por cada parámetro (`/cookies?color=rojo`). Muestra las recibidas |
+| `/salir` | Borra la cookie `sesion` y redirige a `/login` |
+
+**Prueba A: tests automáticos (sin red)**
+```powershell
+.\.venv-objetivo\Scripts\python.exe -m unittest objetivo.test_objetivo -v
+```
+- [ ] `Ran 9 tests` y `OK`.
+
+**Prueba B: directo, sin mirador** (con el objetivo HTTP y el HTTPS prendidos)
+```powershell
+curl.exe "http://127.0.0.1:5000/reflejar?q=hola&pagina=1"
+curl.exe -H "X-Prueba: mirador" "http://127.0.0.1:5000/headers"
+curl.exe -i -d "usuario=admin&clave=admin123" "http://127.0.0.1:5000/login"
+curl.exe -i "http://127.0.0.1:5000/cookies?color=rojo"
+curl.exe -k "https://127.0.0.1:5443/headers"
+```
+- [ ] `/reflejar` devuelve `"q":["hola"]`.
+- [ ] `/headers` devuelve `"X-Prueba":"mirador"`.
+- [ ] El login trae `Set-Cookie: sesion=sesion-de-prueba-123; HttpOnly; ...`.
+- [ ] `/cookies` trae 4 líneas `Set-Cookie` (visitas, preferencia, rastreo, color).
+- [ ] El HTTPS responde (el `-k` es por el certificado autofirmado).
+
+**Prueba C: por mirador, HTTP** (con `mirador.bat` corriendo y el objetivo HTTP prendido)
+```powershell
+curl.exe -x http://127.0.0.1:8080 "http://127.0.0.1:5000/reflejar?q=desde-mirador"
+curl.exe -x http://127.0.0.1:8080 -d "usuario=admin&clave=admin123" "http://127.0.0.1:5000/login"
+```
+- [ ] Las dos aparecen en el **Historial** en ~1 segundo, con Origen `proxy`.
+- [ ] Mandá la del login al **Repeater**, cambiá la clave por `mal` → `Status 401`.
+
+**Antes de las Pruebas D a G (obligatorio, una vez):**
+1. Arrancá el objetivo HTTPS (`... -m objetivo --https`) **antes** que el motor: así se crea
+   `objetivo\certs\cert.pem`. Si ya existía de antes de la Fase 0 cerrada, borrá la carpeta
+   `objetivo\certs` para que se cree uno nuevo con `CA:FALSE`.
+2. Cerrá las dos ventanas negras con `Ctrl+C` y abrí `mirador.bat`.
+3. En la ventana `mirador-motor` tiene que decir
+   `Confío en el certificado del objetivo local (...\objetivo\certs\cert.pem)`.
+4. **Cerrá todas las ventanas del Chrome de mirador** antes de abrir `mirador.bat`: si ya hay
+   uno abierto con ese perfil, Chrome ignora el flag nuevo.
+
+**Prueba D: por mirador, HTTPS con curl**
+```powershell
+curl.exe -k -x http://127.0.0.1:8080 "https://127.0.0.1:5443/headers"
+```
+- [ ] Devuelve el JSON con los headers (antes daba `502 Bad Gateway`).
+
+**Prueba E: el ✅ de la Fase 0, desde el navegador**
+- [ ] En el Chrome de mirador, entrá a `https://127.0.0.1:5443/login`.
+- [ ] La página carga **sin** aviso de certificado (Chrome ve el certificado de mitmproxy,
+      que ya está instalado en Windows).
+- [ ] En el **Historial** aparece la fila con Origen `proxy` en ~1 segundo.
+- [ ] Logueate con `admin` / `admin123`: aparece el `POST` y en su respuesta, `Set-Cookie: sesion=...`.
+
+**Prueba F: los demás sitios se siguen verificando**
+```powershell
+curl.exe -k -o NUL -w "%{http_code}`n" -x http://127.0.0.1:8080 "https://example.com/"
+curl.exe -k -o NUL -w "%{http_code}`n" -x http://127.0.0.1:8080 "https://self-signed.badssl.com/"
+curl.exe -k -o NUL -w "%{http_code}`n" -x http://127.0.0.1:8080 "https://expired.badssl.com/"
+```
+- [ ] `200`, `502`, `502`. Si los de badssl dan `200`, el motor dejó de verificar: avisame.
+      (Estos tocan internet y quedan en el Historial.)
+
+**Prueba G: lo que ya andaba**
+- [ ] Navegá a `https://example.com` en el Chrome de mirador: aparece en el Historial, como siempre.
+- [ ] Interceptar, Reglas, Repeater: una prueba rápida de cada uno.
+
+### Parte 3 — Backup de la base
+
+**Antes de cada "Limpiar todo"**, en PowerShell parado en `...\Apps\mirador`:
+```powershell
+New-Item -ItemType Directory -Force C:\mirador-backups | Out-Null; $destino = "C:\mirador-backups\mirador-$(Get-Date -Format 'yyyy-MM-dd_HH-mm-ss').db"; .\.venv-interfaz\Scripts\python.exe -c "import sqlite3,sys; o=sqlite3.connect('datos/mirador.db'); d=sqlite3.connect(sys.argv[1]); o.backup(d); d.close(); o.close(); print('Backup listo:', sys.argv[1])" $destino
+```
+Por qué así y no un `Copy-Item`:
+- Usa la copia oficial de SQLite: incluye lo que está en `mirador.db-wal`, que un
+  `Copy-Item` del `.db` solo se perdería. Anda **aunque mirador esté prendido**.
+- Va a `C:\mirador-backups`, **fuera de OneDrive**, para no subir cookies y tokens a la nube
+  (ver Duda 22). Si preferís otra carpeta, cambiá las dos veces que dice `C:\mirador-backups`.
+- Una sola línea: se pega entera.
+
+**Cómo lo verificás**
+```powershell
+Get-ChildItem C:\mirador-backups
+.\.venv-interfaz\Scripts\python.exe -c "import sqlite3,sys; print('peticiones en el backup:', sqlite3.connect(sys.argv[1]).execute('select count(*) from peticiones').fetchone()[0])" $destino
+```
+- [ ] Aparece un archivo `mirador-AAAA-MM-DD_HH-MM-SS.db`.
+- [ ] La cantidad de peticiones coincide con el contador del Historial (sin filtros).
+      Yo lo probé con tu base real hacia una carpeta temporal: 132 y 132. Borré esa copia.
+
+**Para restaurar un backup:** cerrá las dos ventanas negras, y en PowerShell:
+```powershell
+Copy-Item C:\mirador-backups\mirador-AAAA-MM-DD_HH-MM-SS.db datos\mirador.db -Force
+Remove-Item datos\mirador.db-wal, datos\mirador.db-shm -ErrorAction SilentlyContinue
+```
+(Esto **reemplaza** la base actual. No lo probé.)
+
+### Dudas de la Fase 0
+
+- **F0-1. RESUELTO: el motor confía SOLO en el certificado del objetivo.** Decisión: nada de
+  `ssl_insecure` global. Cómo quedó:
+  - `mirador/motor/__main__.py`, al arrancar, arma `datos/confianza-motor.pem` = la lista de
+    siempre de mitmproxy (`certifi`) + `objetivo/certs/cert.pem`, y se la pasa con
+    `--set ssl_verify_upstream_trusted_ca=...`. `addon.py` no se tocó.
+  - El certificado del objetivo ahora tiene `CA:FALSE` y no puede firmar otros. Lo probé:
+    un certificado firmado con la clave del objetivo da `502`.
+  - Si `objetivo/certs/cert.pem` no existe, el motor arranca exactamente como antes.
+  - Si el objetivo crea un certificado nuevo (porque borraste `objetivo/certs`), **reiniciá el motor**.
+  - Ojo: la clave del objetivo (`objetivo/certs/clave.pem`) vive en OneDrive (git la ignora).
+    Con `CA:FALSE`, aunque alguien la tenga, solo podría hacerse pasar por `127.0.0.1` / `localhost`.
+- **F0-2. RESUELTO para Chrome:** `mirador.bat` ahora abre Chrome con
+  `--proxy-bypass-list="<-loopback>"`. Probado con Chrome real sin ventana: **sin** el flag, la
+  petición al objetivo no pasó por mirador; **con** el flag, sí.
+  - **Firefox no está instalado** en esta máquina (no hay perfiles), así que no apliqué nada. Si
+    lo instalás: en el perfil `mirador`, `about:config` → `network.proxy.allow_hijacking_localhost` = `true`.
+- **F0-3. El SPEC dice Firefox, pero `mirador.bat` abre Chrome** (`C:\mirador-chrome`). Sigue así.
+- **F0-4. RESUELTO:** agregué `mirador/` al `.gitignore` de `Apps`
+  (`git -C .. check-ignore -v mirador/SPEC.md` lo confirma). **No commiteé en el repo de Apps:**
+  ese cambio queda pendiente ahí (`git -C .. status` muestra `M .gitignore`).
+- **F0-5. Sigue en OneDrive.** El SPEC recomienda moverlo afuera y no me lo pediste, así que no
+  lo moví. OneDrive con una carpeta `.git` adentro a veces da conflictos de sincronización.
+- **F0-6. (Decidido: se deja así.) El backup "toca" el archivo de la base.** Al cerrar la conexión, SQLite pasa el
+  contenido de `mirador.db-wal` adentro de `mirador.db` y borra el `-wal` y el `-shm`.
+  Es su funcionamiento normal (también lo hace el motor al cerrarse); no se pierde nada:
+  mismas 132 peticiones. Pero la fecha de modificación de `mirador.db` cambia.
+- **F0-7. Las claves del objetivo son fijas** (`admin` / `admin123`, cookie `sesion-de-prueba-123`).
+  Es a propósito, para reconocerlas fácil en el Historial. Solo escucha en `127.0.0.1`.
+- **F0-8. `/reflejar` devuelve JSON, no HTML,** así que no sirve para practicar XSS reflejado.
+  Si lo querés, es otro endpoint.
+- **F0-9. Flask de desarrollo:** en la ventana del objetivo sale el aviso
+  `WARNING: This is a development server`. Es normal para pruebas locales.
+- **F0-10. La prueba del ✅ dejó 14 filas en tu base (#681 a #694).** Para probar usé el motor
+  real. La del objetivo es la **#693** (`https://127.0.0.1:5443/headers?con-flag`, 200). Las
+  otras 13 son ruido de Chrome (Google, actualizaciones), de perfiles temporales **sin** tus
+  cookies. No las borré; si molestan, con el tacho.
+- **F0-11. "En < 1 s":** la #693 quedó completa (con status 200) en la base a menos de 0,56 s de
+  la petición, y la vi en el panel del Historial. La pantalla se refresca cada ~1 s, así que en
+  el peor caso verla tarda un poco más de 1 s. No medí eso con más precisión.
+- **F0-12. Si ya tenías el Chrome de mirador abierto** al arrancar `mirador.bat`, el flag nuevo
+  no aplica hasta cerrarlo del todo.
+
+### Resultado del ✅ de la Fase 0
+
+**VERDE** (2/11/2026): con el motor real, Chrome real sin ventana con los flags de
+`mirador.bat` y el objetivo por HTTPS, `https://127.0.0.1:5443/headers` cargó bien, quedó en la
+base con status 200 en menos de 1 s y apareció en el panel del Historial. Que example.com siga en
+200 y los sitios con certificado roto en 502 lo probé con la misma lista de confianza en un
+mitmproxy aparte, no con el motor real: eso es tu Prueba F. Falta tu Prueba E con el Chrome
+de mirador de verdad (con ventana).
+
+---
+
+## Fase 1 — Match & Replace (verificación)
+
+**Qué hice:** Match & Replace **ya estaba hecho** (pestaña **Reglas**, sección "Match & Replace"
+de arriba). El SPEC dice que en ese caso la Fase 1 es solo verificar, y que no se
+reconstruye lo que anda. Por eso **no cambié el motor ni la interfaz**. Sumé:
+- `tests/test_reglas.py`: 15 tests automáticos de `mirador/motor/reglas.py`, sin red ni base.
+- Una prueba de punta a punta contra el objetivo local, con el **motor real** (el mismo
+  `addon.py`) pero sobre una **base temporal**: tu `datos/mirador.db` no se tocó
+  (verifiqué su fecha de modificación antes y después).
+
+**Prueba A: tests automáticos**
+```powershell
+.\.venv-motor\Scripts\python.exe -m unittest tests.test_reglas -v
+```
+- [ ] `Ran 15 tests` y `OK`. Las dos líneas `!!! regla #1 salteada` son a propósito
+      (prueban que una regla rota no frena nada).
+
+**Antes de las Pruebas B a E**
+1. Terminal aparte: `.\.venv-objetivo\Scripts\python.exe -m objetivo --https`
+2. Cerrá las dos ventanas negras y todas las del Chrome de mirador, y abrí `mirador.bat`.
+3. En el panel `http://127.0.0.1:8081`, `F5`.
+
+**Prueba B: cambiar el User-Agent (el ✅ de la Fase 1)**
+- [ ] En el Chrome de mirador, entrá a `https://127.0.0.1:5443/headers`: `"User-Agent"` es el de Chrome.
+- [ ] En **Reglas**: **Dónde** `Header`, **Busca** `User-Agent: .*`, **Reemplaza por**
+      `User-Agent: mirador`, tildá **Regex** y **Agregar**.
+- [ ] Recargá `https://127.0.0.1:5443/headers` (`F5`): `"User-Agent": "mirador"`.
+- [ ] En **Historial**, esa fila dice Origen `proxy (regla)`.
+- [ ] O con curl, sin navegador:
+  ```powershell
+  curl.exe -k -x http://127.0.0.1:8080 "https://127.0.0.1:5443/headers"
+  ```
+  → `"User-Agent":"mirador"`.
+
+**Prueba C: interruptor**
+- [ ] Apagá el interruptor de la regla y repetí: vuelve el User-Agent original y Origen `proxy`.
+- [ ] Prendelo: vuelve `mirador`.
+
+**Prueba D: sobrevive a reiniciar**
+- [ ] Dejá la regla prendida, cerrá las dos ventanas negras con `Ctrl+C` y abrí `mirador.bat`.
+- [ ] `F5` en el panel: la regla sigue en **Reglas**, prendida, y `/headers` sigue recibiendo `mirador`.
+
+**Prueba E: body y URL contra el objetivo**
+- [ ] Regla **Body**, busca `ana`, reemplaza `pepe`. En `https://127.0.0.1:5443/login` escribí
+      usuario `ana`, cualquier clave, **Entrar**: sale "Usuario o clave incorrectos" y el
+      campo Usuario vuelve con `pepe`.
+- [ ] Borrá esa regla. Regla **URL**, busca `/headers`, reemplaza `/reflejar`, sin Regex.
+      Entrá a `https://127.0.0.1:5443/headers?q=hola`: la respuesta es la de `/reflejar` con `"q":["hola"]`.
+- [ ] **Al terminar, borrá todas las reglas:** actúan en todos los sitios (Duda 40).
+
+**Lo que probé yo, con el motor real y una base temporal (17 de 17 OK):**
+- Sin reglas: llega el User-Agent original y se guarda como `proxy`, no modificada.
+- Regla de header → `/headers` recibe `mirador`. La base guarda el header nuevo, `modificada=1`
+  y la respuesta 200.
+- Apagar → vuelve el original. Prender → `mirador` otra vez. Sin reiniciar.
+- Regla de URL (`/headers` → `/reflejar`) y de body (`ana` → `pepe` en un formulario POST).
+- Con **Intercept**: la petición frenada ya tiene el User-Agent cambiado; al soltarla llega con `mirador`.
+- Reinicio del motor: las 2 reglas siguen (una prendida, una apagada), la prendida actúa, la
+  apagada no, e Interceptar arranca apagado.
+- La captura HTTP normal sigue andando.
+- La pestaña **Reglas** muestra las reglas guardadas, y el Historial muestra `proxy (regla)`
+  (pantalla leída sin ventana; **los clicks no los probé**: son tus Pruebas B a E).
+
+**Dudas de la Fase 1**
+- **F1-1.** Los scripts de la prueba de punta a punta quedaron fuera del repo, porque cambian
+  la ruta de la base de forma improvisada. Si querés que queden como herramienta, se pueden
+  ordenar en `tests/`.
+- **F1-2.** No toqué scope, A1/A2/A3 ni borrar. Como no cambié código de la app, no debería haber
+  efecto, pero esas pruebas no las repetí.
+- **F1-3.** Las limitaciones conocidas de las reglas siguen como estaban (Dudas 40 a 51): no
+  respetan el scope, no agregan headers nuevos, solo cambian peticiones, etc.
+
+---
+
+## Fase 2 — Intercept: editar
+
+**Qué cambió**
+- **Pestaña Intercept:** la caja de la petición frenada ahora es **editable** (método, URL,
+  headers y body) y hay un botón **Restaurar** que vuelve al texto original.
+  - **Soltar** sin cambios funciona igual que antes.
+  - **Soltar** con cambios guarda tu versión en la base y la petición sale así.
+- **Motor** (`addon.py`, solo al soltar + archivo nuevo `mirador/motor/edicion.py`): si la
+  petición tiene cambios, se los aplica antes de dejarla salir. Si no puede aplicarlos, **no
+  la envía** (ni la original) y avisa en la ventana del motor.
+- **Base:** columna nueva `editada`, que se agrega sola. No se borra nada.
+- **Historial:** Origen `proxy (editada)`, o `proxy (regla, editada)` si además actuó una regla.
+  El detalle dice `editada en Intercept`.
+
+**Antes de probar (obligatorio)**
+1. Cerrá las **dos** ventanas negras con `Ctrl+C` y todas las del Chrome de mirador. Hay que
+   reiniciar los dos: cambió código del motor y de la interfaz (Duda 39).
+2. Terminal aparte: `.\.venv-objetivo\Scripts\python.exe -m objetivo --https`
+3. Doble clic en `mirador.bat` y `F5` en el panel.
+4. En **Intercept**, al lado de Soltar y Descartar tiene que estar **Restaurar**.
+
+**Prueba A: tests automáticos**
+```powershell
+.\.venv-motor\Scripts\python.exe -m unittest tests.test_edicion_motor tests.test_reglas
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_edicion_interfaz
+```
+- [ ] `Ran 26 tests ... OK` y `Ran 8 tests ... OK`.
+
+**Prueba B: el ✅ — cambiar un header**
+- [ ] Prendé **Interceptar**. En el Chrome de mirador entrá a `https://127.0.0.1:5443/headers`.
+- [ ] En **Intercept**, clickeá esa fila (puede haber ruido de Google: soltalo).
+- [ ] En la caja, cambiá la línea `User-Agent: ...` por `User-Agent: editado` y apretá **Soltar**.
+- [ ] Sale el aviso verde `Soltada con tus cambios` y en Chrome la página muestra `"User-Agent": "editado"`.
+- [ ] En **Historial**, la fila dice Origen `proxy (editada)` y su detalle muestra `User-Agent: editado`.
+- [ ] Apagá **Interceptar**.
+
+**Prueba C: método, URL y body**
+- [ ] Con Interceptar prendido, en otra terminal:
+  ```powershell
+  curl.exe -k -x http://127.0.0.1:8080 "https://127.0.0.1:5443/headers"
+  ```
+- [ ] En la caja dejala así (la primera línea, un header nuevo y el body después de una línea vacía):
+  ```
+  POST https://127.0.0.1:5443/reflejar?x=1
+  Host: 127.0.0.1:5443
+  User-Agent: curl/8.21.0
+  Accept: */*
+  Content-Type: application/x-www-form-urlencoded
+
+  usuario=pepe&clave=123
+  ```
+- [ ] **Soltar**: curl muestra `"metodo":"POST"`, `"parametros":{"x":["1"]}` y `"formulario"` con `pepe`.
+
+**Prueba D: lo que ya andaba**
+- [ ] **Soltar** sin tocar nada: sale igual que antes y el Origen dice solo `proxy`.
+- [ ] Editá algo y apretá **Restaurar**: vuelve el texto original. **Soltar** → Origen `proxy`.
+- [ ] **Descartar**, el tacho y apagar el interruptor: igual que en la sección "Interceptar".
+- [ ] Escribí `GET sin-http` en la primera línea y **Soltar**: aviso rojo `No la solté: ...` y la
+      petición sigue frenada.
+- [ ] Con una regla de User-Agent prendida (Fase 1), la frenada ya muestra el User-Agent de la
+      regla. Si editás otro header y soltás, salen los dos cambios y el Origen dice `proxy (regla, editada)`.
+
+**Lo que probé yo** (motor real, base temporal; tu `datos/mirador.db` no se tocó):
+- Punta a punta contra el objetivo, **12 de 12 OK**:
+  - Header editado llega a `/headers`, y la base guarda lo enviado con `editada=1` y status 200.
+  - Método + URL + headers + body juntos (GET `/headers` → POST `/reflejar`, con `ñ`). El
+    Content-Length se corrigió solo.
+  - Soltar sin editar y Descartar: igual que antes.
+  - Una edición imposible de aplicar **no se envía** y queda `descartada`.
+  - Header `Host` editado a mano (inyección de Host): llega tal cual, y la base guarda el destino real.
+  - Regla + edición juntas. Con Chrome real, el header editado llegó.
+  - Apagar el interruptor suelta la original. Soltar con cambios cuando ya no estaba frenada: no
+    cambia nada y avisa.
+- **HTTP/2** de punta a punta con Chrome real contra `httpbin.org` (una petición por internet,
+  porque el objetivo solo habla HTTP/1.1): el header editado y uno agregado llegaron.
+- Repetí la prueba de punta a punta de Match & Replace de la Fase 1: sigue 17 de 17.
+- 34 tests automáticos en verde.
+- La interfaz arranca sin errores sobre una base con filas editadas, y el Historial muestra
+  `proxy (editada)` y `proxy (regla, editada)`. **Los clicks en la pestaña Intercept no los
+  probé:** son tus Pruebas B a D.
+
+**Dudas de la Fase 2**
+- **F2-1. Se guarda solo la versión editada**, no la original (igual que las reglas, Duda 41).
+  Si necesitás el original como evidencia, mandala al Repeater antes de editarla.
+- **F2-2. Si cambiás el sitio en la URL, cambiá también la línea `Host`.** El `Host` que escribís
+  es el que sale. Es a propósito, para poder probar inyección de Host; si queda el viejo, el
+  servidor nuevo puede rechazarla.
+- **F2-3. Bodies con `\r\n`** (ej: subir archivos, multipart): si editás el body, los saltos de
+  línea salen como `\n` y el servidor puede rechazarlo. Si no tocás el body, sale exacto. (Al
+  Repeater le pasa lo mismo.)
+- **F2-4. Body binario o muy grande:** si no lo tocás, sale entero con sus bytes originales. Si lo
+  editás, se reemplaza por el texto de la caja.
+- **F2-5. Content-Length:** si cambiás el body, se recalcula solo. Si no lo cambiás, sale el que
+  escribiste en la caja: tocarlo a mano puede romper la petición. Lo mismo si sacás
+  `Content-Encoding` sin cambiar el body.
+- **F2-6. Apagar Interceptar suelta todo como venía:** las ediciones sin Soltar se pierden.
+  Si después apretás Soltar, sale el aviso `Ya no estaba frenada`.
+- **F2-7. Solo peticiones,** no respuestas (no estaba pedido).
+- **F2-8. Las líneas de header sin `:` se ignoran,** y a los valores se les sacan los espacios
+  de los costados (mismo lector que el Repeater).
+- **F2-9. La URL que se ve al frenar sale de mitmproxy usando el header `Host`** (así era desde
+  antes). Si un cliente manda un `Host` distinto del sitio real, la URL de la caja muestra el
+  del header. No lo cambié porque es la captura, que no había que tocar.
+- **F2-10. HTTP/2 lo probé contra internet** (`httpbin.org`, una sola petición), porque el
+  objetivo local no habla HTTP/2.
+
+---
+
+## Fase 3 — Scope incluir/excluir + Sitemap
+
+**Qué cambió** (solo interfaz; el motor no se tocó)
+- **Pestaña Scope (nueva):** reglas de **Incluir** y **Excluir**, con interruptor y tacho,
+  guardadas en la base. Abajo hay un **probador**: pegás una URL y dice si está en scope y por qué.
+- **Cómo se escriben** (igual que en HackerOne y en tu asistente de bug bounty):
+  - `ejemplo.com` es **solo ese host**, sin subdominios (antes, en B1, sí los incluía).
+  - `*.ejemplo.com` es ejemplo.com **y** todos sus subdominios.
+  - `api.ejemplo.com/v2` es ese host, solo las rutas `/v2...`. Con esquema o puerto:
+    `https://ejemplo.com:8443`.
+  - `/static` es esa ruta en **cualquier** host (para excluir).
+  - **Excluir siempre gana.** Sin reglas de incluir, nada está en scope.
+- **Historial:** el campo de texto "Scope" se fue. En su lugar dice `Scope: N incluir · M excluir`,
+  y **Solo scope** usa las reglas nuevas.
+- **Migración:** al arrancar, tu campo viejo (si tenía dominios) pasa una sola vez a reglas
+  `*.dominio`. La pestaña Scope lo cuenta en azul.
+- **Pestaña Sitemap (nueva):** árbol sitio → rutas, con cuántas peticiones hay en cada rama.
+  - Su **Solo scope** es el **mismo** interruptor del Historial: prenderlo en uno lo prende en el otro.
+  - Al elegir un nodo se ven las peticiones de esa rama. Clickeando una, se abre en el Historial.
+  - **Expandir todo / Contraer todo.**
+
+**Antes de probar:** cerrá la ventana negra `mirador-interfaz` y abrí `mirador.bat` (el motor no
+cambió, pero el .bat abre los dos). Prendé el objetivo HTTP y HTTPS:
+```powershell
+.\.venv-objetivo\Scripts\python.exe -m objetivo
+.\.venv-objetivo\Scripts\python.exe -m objetivo --https
+```
+y generá tráfico:
+```powershell
+foreach ($u in "http://127.0.0.1:5000/login","http://127.0.0.1:5000/static/app.js","https://127.0.0.1:5443/headers","https://localhost:5443/cookies") { curl.exe -s -k -o NUL -x http://127.0.0.1:8080 $u }
+```
+
+**Prueba A: tests automáticos**
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_scope -v
+```
+- [ ] `Ran 17 tests` y `OK`.
+
+**Prueba B: migración**
+- [ ] Si en B1 tenías dominios escritos: en **Scope** aparecen como `*.dominio` y arriba, en azul,
+      `Tu campo Scope de antes se pasó a reglas de incluir: ...`.
+
+**Prueba C: incluir y excluir (el ✅)**
+- [ ] En **Scope**: Tipo `Incluir`, patrón `127.0.0.1`, **Agregar** (o Enter).
+- [ ] Tipo `Excluir`, patrón `/static`, **Agregar**.
+- [ ] Patrón `a.*.com` → aviso `No entiendo ese patrón`.
+- [ ] Probador: `https://127.0.0.1:5443/static/x.css` → `FUERA de scope: la excluye: /static`.
+- [ ] Probador: `http://127.0.0.1:5000/login` → `EN scope: la incluye: 127.0.0.1`.
+- [ ] Apagá el interruptor de `/static`: el probador pasa a `EN scope`. Prendelo de nuevo.
+- [ ] En **Historial**, prendé **Solo scope**: está `/login` y no hay ninguna `/static`.
+      Arriba dice `Scope: 1 incluir · 1 excluir` (más lo migrado).
+
+**Prueba D: Sitemap**
+- [ ] En **Sitemap**, **Solo scope** ya está prendido (es el mismo).
+- [ ] **Expandir todo**: está `http://127.0.0.1:5000` con `login`, y no aparece `static`.
+- [ ] Clickeá `login`: a la derecha aparecen sus peticiones. Clickeá una: salta al **Historial**
+      con su detalle abierto.
+- [ ] Apagá **Solo scope** en el Sitemap: aparece `static`, y en el Historial también se apagó.
+- [ ] Navegá algo nuevo: en ~2 segundos el árbol suma la ruta, sin cerrar lo que tenías abierto.
+
+**Prueba E: sobrevive a reiniciar**
+- [ ] Cerrá la ventana `mirador-interfaz`, abrí `mirador.bat`: las reglas siguen, y la migración
+      **no** se repite (no se duplican).
+
+**Lo que probé yo** (interfaz real con Chrome sin ventana y clicks reales, tráfico real del
+objetivo por el motor, todo sobre una **base temporal**):
+- **26 de 26** en pantalla: migración, Solo scope con lo migrado, agregar incluir/excluir (con
+  botón y con Enter), patrón inválido, probador (3 casos), apagar/prender una regla, Historial
+  filtrado, Sitemap compartiendo Solo scope, árbol correcto con y sin scope, nodo → tabla →
+  detalle en Historial.
+- Reinicio: las reglas siguen y no se duplican (2 de 2).
+- 17 tests nuevos. Todos los anteriores siguen en verde (26 motor, 8 interfaz, 9 objetivo).
+- Encontré y corregí un error en el camino: el aviso de migración se perdía si salía mientras
+  se armaba la página. Ahora la migración corre al arrancar y la pestaña Scope lo cuenta.
+
+**Dudas de la Fase 3**
+- **F3-1. Cambió el significado de `ejemplo.com`:** en B1 incluía los subdominios; ahora es solo
+  ese host, como en HackerOne. Lo que tenías se migró a `*.ejemplo.com` para no perder nada.
+- **F3-2. `*.ejemplo.com` incluye también `ejemplo.com`.** En HackerOne no siempre es así. Si el
+  programa no permite el dominio principal, agregá una regla de excluir `ejemplo.com` (excluye
+  solo ese host exacto; los subdominios siguen incluidos).
+- **F3-3. No hay regex** ni comodines en el medio (`a.*.com`) ni por extensión (`*.js`). Para
+  excluir estáticos, usá rutas (`/static`, `/assets`).
+- **F3-4. El scope sigue sin limitar el motor:** guarda todo. Filtra lo que ves y, desde la
+  Fase 6, avisa al enviar.
+- **F3-5. Sitemap con bases enormes:** lee todas las URLs cada 2 segundos (sin bodies). Con tus
+  ~700 filas es instantáneo; con decenas de miles, no lo medí.
+- **F3-6. El Sitemap no separa por parámetros:** `/users?id=1` y `/users?id=2` son el mismo nodo
+  `users (2)`. Las dos aparecen en la tabla de la derecha.
+- **F3-7. Clickear una fila del Sitemap abre el detalle,** pero si el Historial tiene un filtro que
+  la oculta, no se ve resaltada en la tabla (el detalle sí aparece).
+
+---
+
+## Fase 4 — Decoder / Comparer
+
+**Qué cambió** (solo interfaz)
+- **Pestaña Decoder (nueva):**
+  - Entrada, Tipo (`Base64`, `URL`, `Hex`, `JWT`), **Decodificar** / **Codificar** y Resultado.
+  - **Usar como entrada** pasa el resultado a la entrada, para encadenar pasos.
+  - Base64 acepta también la variante URL-safe (`-` y `_`) y sin los `=` del final.
+  - Hex acepta `68 6f`, `0x68`, `68:6f` y `\x68`.
+  - Lo que no es texto UTF-8 se muestra como `\xNN`.
+- **JWT:**
+  - Decodificar muestra el header y el payload como JSON legible, la firma, y una línea con
+    `alg` y las fechas (`emitido`, `vence`, y si está `VENCIDO`).
+  - Codificar arma el token desde ese mismo formato, y la firma sale según el caso:
+    - con **Clave** → la firma con HS256/384/512, según el `alg` del header;
+    - con `"alg": "none"` → sin firma;
+    - sin clave → **mantiene la firma original** (sirve para probar si el servidor la verifica).
+- **Pestaña Comparer (nueva):**
+  - Dos lados, A y B. Cada uno se carga por **#** del Historial (petición o respuesta), o
+    pegando texto.
+  - **Comparar** muestra las dos columnas, con los números de línea y los cambios marcados:
+    - líneas borradas en rojo, agregadas en verde y cambiadas en amarillo;
+    - adentro de una línea cambiada, los caracteres distintos.
+  - **Intercambiar A y B.**
+- **Historial:** en el detalle hay un botón **Comparer** con 4 opciones (Petición/Respuesta como A/B).
+  Carga ese lado y salta a la pestaña.
+
+**Antes de probar:** cerrá la ventana `mirador-interfaz` y abrí `mirador.bat`.
+
+**Prueba A: tests automáticos**
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_decoder_comparer -v
+```
+- [ ] `Ran 16 tests` y `OK`. (El JWT de jwt.io con su clave da exactamente el mismo token.)
+
+**Prueba B: Decoder**
+- [ ] Entrada `ñandú & <script>`, Tipo `Base64`, **Codificar** → `w7FhbmTDuiAmIDxzY3JpcHQ+`.
+- [ ] **Usar como entrada** y **Decodificar** → vuelve `ñandú & <script>`.
+- [ ] Tipo `URL`, entrada `a b/c&d`, **Codificar** → `a%20b%2Fc%26d`.
+- [ ] Tipo `Hex`, entrada `zz`, **Decodificar** → `Error: No es hex válido...` en rojo.
+- [ ] Tipo `JWT` (aparece el campo **Clave**). Pegá el ejemplo de jwt.io:
+  ```
+  eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
+  ```
+  **Decodificar**: se ve `"name": "John Doe"` y abajo `alg: HS256 · emitido: 2018-01-...`.
+- [ ] **Usar como entrada**, Clave `your-256-bit-secret`, **Codificar** → el mismo token de arriba.
+- [ ] Cambiá `John Doe` por `admin`, borrá la clave y **Codificar**: el token nuevo termina con
+      la firma vieja (`...SflKxw...`).
+- [ ] Cambiá `"HS256"` por `"none"` y **Codificar**: el token termina en `.` (sin firma).
+
+**Prueba C: Comparer**
+- [ ] En **Historial**, clickeá una respuesta de `GET http://127.0.0.1:5000/login` (el formulario)
+      → **Comparer** → `Respuesta como A`: salta a Comparer con A cargado y `# de A` lleno.
+- [ ] Volvé, clickeá la del `POST .../login` con usuario correcto → **Comparer** → `Respuesta como B`.
+- [ ] **Comparar**: arriba dice `N líneas distintas...` y abajo se ven las dos columnas: el
+      `Set-Cookie: sesion=...` solo en B (verde), y las letras distintas marcadas.
+- [ ] Escribí un número en `# de A`, Qué `Respuesta`, **Cargar**: A cambia a esa respuesta.
+- [ ] **Intercambiar A y B**: se dan vuelta. Pegá lo mismo en los dos y **Comparar** → `Son iguales.`
+
+**Lo que probé yo** (interfaz real con Chrome sin ventana y clicks reales, base temporal con
+tráfico real del objetivo):
+- **18 de 18** en pantalla: Base64 ida y vuelta (con ñ y `<script>`), URL, error de Hex, JWT
+  (decodificar, info, firmar = jwt.io, mantener firma), Comparer desde el Historial (A y B),
+  resaltado (marcas rojas y verdes, líneas iguales), el `Set-Cookie` nuevo, el HTML de la
+  respuesta mostrado como texto, cargar por #, intercambiar e iguales.
+- 16 tests nuevos (incluye que el Comparer escape HTML: un `<script>` en una respuesta no se ejecuta).
+
+**Dudas de la Fase 4**
+- **F4-1. URL decode deja el `+` como `+`** (no lo pasa a espacio). Así es en las URLs; en un
+  formulario el `+` es espacio. Si lo necesitás, es otra opción.
+- **F4-2. URL encode codifica todo** lo que no es letra, número o `-_.~` (también `/`, `?`, `=`).
+  Burp tiene variantes ("solo caracteres clave"); acá hay una sola.
+- **F4-3. Bytes que no son texto** (ej: Base64 de una imagen) se muestran como `\xNN`. Si volvés a
+  codificar ese texto, no da los mismos bytes: el `\xNN` se toma como 4 letras.
+- **F4-4. JWT: solo firmo HS256/384/512.** Para RS256/ES256 hace falta la clave privada; no lo hice.
+  Tampoco verifico la firma de un token (decodificar no dice si es válida).
+- **F4-5. Al re-codificar un JWT el JSON sale compacto** (sin espacios). Si el original tenía
+  espacios u otro orden de campos, el token cambia aunque el contenido sea el mismo.
+- **F4-6. Comparer: máximo 5000 líneas por lado** (avisa si recorta). Compara por líneas: una
+  respuesta minificada en una sola línea larga se marca como "una línea cambiada", con los
+  caracteres distintos resaltados adentro.
+- **F4-7. No hay "Enviar al Decoder"** desde el Historial: hay que copiar y pegar. No estaba pedido.
+
+---
+
+## Fase 5 — Intruder completo (Fuzzer con varias posiciones y 4 modos)
+
+**Qué cambió** (solo interfaz; la combinatoria está en `mirador/interfaz/intruder.py`)
+- **Varias posiciones:** marcá más de una con el botón **Marcar parámetro** (se suman) o a mano
+  con `§valor§`. Un contador muestra cuántas posiciones hay. **Limpiar marcas** las saca todas.
+- **Modos de ataque** (selector **Modo**, con una ayuda al lado):
+  - **Sniper:** una lista; prueba cada valor en **una** posición por vez (las otras quedan con
+    su valor original). Total = posiciones × valores.
+  - **Battering ram:** una lista; el **mismo** valor en todas las posiciones a la vez.
+  - **Pitchfork:** una lista por posición; avanzan **en paralelo** (1º con 1º, 2º con 2º...).
+    Total = la lista más corta.
+  - **Cluster bomb:** una lista por posición; **todas** las combinaciones. Total = producto.
+  - En Pitchfork y Cluster con 2+ posiciones aparece una segunda caja de valores.
+- **Límite de velocidad:** campo **Máx. por segundo** (0 = sin límite).
+- **Tabla de resultados:** columna nueva **Dónde** (pos 1, pos 2, todas, en paralelo,
+  combinación). La fila 0 sigue siendo la original.
+- Tope de **10.000 envíos** por tanda (un cluster bomb grande avisa y no arranca).
+
+**Antes de probar:** cerrá `mirador-interfaz`, abrí `mirador.bat`, y prendé el objetivo HTTP:
+```powershell
+.\.venv-objetivo\Scripts\python.exe -m objetivo
+```
+(El Fuzzer envía **directo**, no por el proxy, así que alcanza con el objetivo prendido.)
+
+**Prueba A: tests automáticos**
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_intruder -v
+```
+- [ ] `Ran 12 tests` y `OK`.
+
+**Prueba B: Sniper con 2 posiciones (el ✅ de "varias posiciones")**
+- [ ] En **Fuzzer**, escribí en la plantilla:
+  ```
+  GET http://127.0.0.1:5000/reflejar?a=§1§&b=§2§
+
+  ```
+  Al lado dice `2 posición(es)`.
+- [ ] Modo `Sniper`, Valores `X` y `Y` (uno por línea), **Iniciar**.
+- [ ] Salen 5 filas: la 0 original, dos con `Dónde = pos 1` y dos con `pos 2`.
+- [ ] Clickeá la primera `pos 1`: en la respuesta, `"a":["X"]` y `"b":["2"]` (la otra sin tocar).
+
+**Prueba C: los otros 3 modos**
+- [ ] `Battering ram`, Valores `Z`, `W` → 3 filas; en la de `Z`, `"a":["Z"]` y `"b":["Z"]`.
+- [ ] `Pitchfork`: aparece **Valores de la posición 2**. Poné `a1,a2,a3` y `b1,b2` → 3 filas
+      (original + 2). La primera: `a1` con `b1`.
+- [ ] `Cluster bomb`, `a1,a2` y `b1,b2,b3` → 7 filas (original + 6).
+
+**Prueba D: límite de velocidad y Detener**
+- [ ] Una posición, 4 valores, **Máx. por segundo** = `2`, **Iniciar**: tarda ~2 segundos.
+- [ ] Con una lista larga, **Detener** frena a mitad: dice `detenido: N resultados`.
+
+**Prueba E: errores**
+- [ ] Cluster/Pitchfork con una caja vacía → aviso `necesita una lista de valores por cada posición`.
+- [ ] Marcas impares (borrá un `§`) e **Iniciar** → aviso `tienen que venir de a pares`.
+
+**Lo que probé yo** (interfaz real con Chrome sin ventana y clicks reales, contra el objetivo
+HTTP, base temporal): **16 de 16** — los 4 modos con el reflejo correcto de los valores en
+`/reflejar`, la 2ª caja que aparece sola, el límite de 2/seg (tardó 2,8 s), Detener a mitad,
+Limpiar marcas, y los avisos de error. 12 tests nuevos de la combinatoria.
+
+**Dudas de la Fase 5**
+- **F5-1. Pitchfork/Cluster con 3+ posiciones:** la 1ª caja es para la posición 1 y la 2ª caja se
+  usa para **todas** las demás. Para listas distintas por cada posición (3+), hoy no hay una caja
+  por posición: marcá menos posiciones o usá Cluster con 2.
+- **F5-2. Envíos de a uno (sin paralelismo),** como antes. El límite es "máx. por segundo", no
+  hilos en paralelo.
+- **F5-3. El Fuzzer sigue enviando directo, no por el proxy** (Duda 2 y 32). Los envíos se guardan
+  con origen `fuzzer`.
+- **F5-4. El tope es 10.000 envíos por tanda.** Un cluster bomb de listas grandes avisa y no arranca.
+- **F5-5. URL-encode se aplica a todos los valores** (salvo la original). En JSON conviene
+  destildarlo (al marcar un campo JSON se destilda solo).
+- **F5-6. No carga listas desde archivo** (hay que pegarlas), como antes.
+
+---
+
+## Fase 6 — "Mejorado"
+
+**Qué cambió** (solo interfaz; la lógica que arma datos/archivos está en
+`mirador/interfaz/integracion.py` y se testea sola)
+
+1. **Notas y tags por petición.** En el detalle del Historial hay campos **Tags** (separados por
+   coma) y **Nota**, con **Guardar nota/tags**. Se guardan en la base. El Historial tiene una
+   columna **Tags** (y el filtro de arriba busca también ahí).
+2. **Importar el scope de un programa de HackerOne.** En la pestaña **Scope**, sección
+   **Importar scope de HackerOne**:
+   - Del **asistente**: elegís un programa (lee `scope/<programa>.scope.json`) → incluir desde
+     `in_scope`, excluir desde `out_of_scope`.
+   - De una **lista pegada**: una entrada por línea; `!` o `-` al principio = excluir; `#` = comentario.
+   - No duplica reglas que ya estén, y saltea lo que no entiende (ej: comodín de TLD `foo.com.*`).
+3. **Aviso al enviar fuera de scope** desde Repeater y Fuzzer. Si la URL no está en scope (y hay
+   reglas de incluir), antes de enviar pregunta **¿Enviar igual?** con el motivo. Si no hay
+   reglas de incluir, no molesta.
+4. **Exportar una petición al asistente.** En el detalle, botón **Al asistente**: elegís el
+   programa y se escribe la evidencia (petición + respuesta + nota + tags) en
+   `findings/<programa>/evidencia-mirador/` del asistente, como `.json` y `.txt`.
+5. **Exportar la revisión.** Botón **Exportar revisión** (arriba del Historial): **todas** o
+   **solo ★**, a **JSON** o a **.txt legible**. Se baja como archivo.
+
+La ruta del asistente se detecta sola: la carpeta hermana `../bug-bounty-assistant` (calculada
+desde la carpeta del proyecto). Se puede cambiar con la variable de entorno
+`MIRADOR_RUTA_ASISTENTE`, o guardando otra en los ajustes (clave `ruta_asistente`, que tiene
+prioridad), por ejemplo con un comando de SQLite.
+
+**Antes de probar:** cerrá `mirador-interfaz`, abrí `mirador.bat`, prendé el objetivo HTTP
+(`... -m objetivo`) y tené algo de tráfico en el Historial.
+
+**Prueba A: tests automáticos**
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_integracion -v
+```
+- [ ] `Ran 11 tests` y `OK`.
+
+**Prueba B: notas y tags**
+- [ ] Clickeá una fila. Abajo, en **Tags** poné `idor, auth` y en **Nota** `revisar el id`,
+      **Guardar nota/tags**: aviso verde, y en la columna **Tags** de esa fila aparece `idor, auth`.
+- [ ] Clickeá otra fila y volvé a la primera: la nota sigue.
+- [ ] Escribí `idor` en **Filtrar**: queda esa fila.
+
+**Prueba C: aviso fuera de scope**
+- [ ] En **Scope**, dejá solo una regla incluir `127.0.0.1` (borrá el resto o importá un scope).
+- [ ] En **Repeater**, escribí `GET http://localhost:5000/reflejar?q=1` (línea vacía al final) y
+      **Enviar**: sale **⚠ Fuera de scope** con el motivo.
+- [ ] **Cancelar**: no se envía. **Enviar** otra vez → **Enviar igual**: ahora sí (Status 200).
+- [ ] Cambiá a `http://127.0.0.1:5000/reflejar?q=1` y **Enviar**: no pregunta (está en scope).
+- [ ] En el **Fuzzer**, una plantilla a un host fuera de scope e **Iniciar**: mismo aviso.
+
+**Prueba D: importar scope**
+- [ ] En **Scope** → **Importar scope de HackerOne**. Si el asistente está, elegí un programa y
+      **Importar del asistente**: aparecen sus reglas.
+- [ ] O pegá en el cuadro:
+  ```
+  *.ejemplo.com
+  api.example.net
+  !admin.ejemplo.com
+  - /static
+  ```
+  **Importar lista**: aviso `Importadas 2 reglas de incluir y 2 de excluir`, y aparecen.
+
+**Prueba E: exportar la revisión**
+- [ ] Marcá un par de filas con ★. **Exportar revisión** → **Solo marcadas ★** → **JSON**: baja un
+      `revision-mirador-...json`. Probá también **.txt legible**.
+- [ ] Abrí el `.txt`: están las ★, con sus tags y notas.
+
+**Prueba F: exportar al asistente**
+- [ ] Clickeá una fila → **Al asistente**. Elegí un programa (o escribilo), **Exportar**: aviso con
+      la ruta del archivo.
+- [ ] Mirá `...\bug-bounty-assistant\findings\<programa>\evidencia-mirador\`: están el `.json` y
+      el `.txt` con la petición y la respuesta.
+
+**Lo que probé yo** (interfaz real con Chrome sin ventana y clicks reales; el asistente apuntado
+a una **carpeta temporal**, no al real; base temporal): **14 de 14** — notas/tags guardadas y en
+la columna, nota que persiste, exportar revisión (JSON), aviso fuera de scope en el Repeater
+(Cancelar no envía, Enviar igual sí, en scope no pregunta), importar lista, y exportar al
+asistente (se escribieron el `.json` y el `.txt` con la petición y el programa). 11 tests nuevos.
+
+**Dudas de la Fase 6**
+- **F6-1. La exportación al asistente escribe en otra carpeta** (`bug-bounty-assistant`), fuera de
+  mirador. Si no existe, el botón lo avisa. La ruta se cambia guardando `ruta_asistente` en ajustes.
+- **F6-2. El scope.json del asistente puede tener patrones que mirador no soporta** (comodín de
+  TLD `example.com.*`): se saltean al importar. Revisalos a mano.
+- **F6-3. El aviso fuera de scope mira solo la URL** (host, puerto, ruta), no el método ni el body.
+  Y solo avisa; no bloquea (podés **Enviar igual**).
+- **F6-4. El aviso no aparece si no hay reglas de incluir** (scope sin configurar): es a propósito,
+  para no molestar antes de armar el scope.
+- **F6-5. Exportar la revisión baja el archivo por el navegador** (carpeta de Descargas). Con
+  muchas peticiones y bodies grandes, el JSON puede pesar bastante (incluye los bodies).
+- **F6-6. Las notas y tags no se exportan en "Copiar como curl"** ni viajan al Repeater/Fuzzer:
+  son solo para organizar y para las exportaciones.
+- **F6-7. Importar un scope no borra el que ya tenías:** suma reglas nuevas. Si querés empezar
+  limpio, borrá las reglas viejas primero.
+- **F6-8. No valido la firma de un token ni toco credenciales** al exportar: la evidencia lleva la
+  petición tal cual, con sus cookies. Cuidado al compartirla (igual que "Copiar como curl", Duda 10).
+
+---
+
+## Resumen: qué probar en cada fase
+
+Cada fase tiene su sección arriba con los pasos exactos. En orden:
+
+- **Fase 0 — Consolidación:** git inicializado, `.gitignore`, servidor **objetivo** local
+  (`-m objetivo` / `--https`), backup de la base. ✅ navegar al objetivo por HTTPS y verlo en el
+  Historial. (Sección "Fase 0".)
+- **Fase 1 — Match & Replace:** reglas que cambian las peticiones del proxy; una regla de
+  User-Agent llega cambiada a `/headers`. (Sección "Fase 1".)
+- **Fase 2 — Intercept: editar:** frenar, editar método/URL/headers/body, soltar y que salga con
+  los cambios. (Sección "Fase 2".)
+- **Fase 3 — Scope incluir/excluir + Sitemap:** reglas de incluir/excluir en la pestaña **Scope**
+  (con probador), y el **Sitemap** (árbol sitio→rutas que respeta "Solo scope"). (Sección "Fase 3".)
+- **Fase 4 — Decoder / Comparer:** **Decoder** (Base64/URL/Hex/JWT en los dos sentidos) y
+  **Comparer** (diff resaltado de dos peticiones o respuestas). (Sección "Fase 4".)
+- **Fase 5 — Intruder completo:** **Fuzzer** con varias posiciones y los 4 modos (sniper,
+  battering ram, pitchfork, cluster bomb) + límite de velocidad. (Sección "Fase 5".)
+- **Fase 6 — Mejorado:** notas/tags, importar scope de HackerOne, aviso fuera de scope en
+  Repeater/Fuzzer, exportar al asistente y exportar la revisión (JSON/.txt). (Sección "Fase 6".)
+
+**Tests automáticos de todo** (3 entornos):
+```powershell
+.\.venv-motor\Scripts\python.exe -m unittest tests.test_reglas tests.test_edicion_motor
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_edicion_interfaz tests.test_scope tests.test_decoder_comparer tests.test_intruder tests.test_integracion
+.\.venv-objetivo\Scripts\python.exe -m unittest objetivo.test_objetivo
+```
+Hoy: 26 (motor) + 64 (interfaz) + 9 (objetivo) = **99 tests en verde**.
+
+**Pestañas al terminar las 6 fases:** Historial · Intercept · Repeater · Fuzzer · Reglas · Scope ·
+Sitemap · Decoder · Comparer.
+
+---
+
+## Qué probé yo y qué NO
+
+**Probado por mí (funciona):**
+- Motor + interfaz corriendo al mismo tiempo sobre la misma base: una petición nueva
+  (#4) apareció en la página.
+- La página carga (200) y escucha solo en `127.0.0.1`.
+- La lógica sin pantalla: armar el texto desde la base, leerlo de vuelta,
+  detectar/marcar parámetros (URL, formulario y JSON), y enviar de verdad a httpbin
+  (GET, POST JSON, host inexistente, formato inválido).
+
+- Resaltado, A1, A2 y A3 en Chrome real sin ventana (clicks automáticos), con una base
+  temporal y un servidor local: nunca sobre tu `datos/mirador.db`.
+- A2: el comando copiado se ejecutó de verdad en Git Bash, y el servidor recibió el mismo
+  método, URL y body, con acentos, comillas y saltos de línea. También el aviso si el
+  navegador rechaza copiar.
+- A3: una base sin la columna nueva se actualizó sola, y las marcas sobrevivieron a un
+  reinicio real del servidor.
+- B1: el filtro encontró peticiones tapadas por 600 de ruido, rechazó dominios trampa
+  (`ejemplo.com.malo.net`, `noejemplo.com`) y el campo sobrevivió a un reinicio real.
+  También repetí las pruebas del resaltado, A1, A2 y A3: siguen pasando.
+- Borrar: tacho, Cancelar, `Esc`, Borrar y Limpiar todo. Después de borrar busqué tokens
+  en los bytes crudos de los archivos `.db` y `.db-wal`: no quedó ninguno. Con otra
+  conexión abierta, como la del motor, una respuesta tardía no dio error y se siguió
+  guardando. Las pruebas de todas las funciones anteriores siguen pasando.
+- Interceptar: con **mitmproxy real**, Chrome real sin ventana para el panel y un cliente por
+  el proxy. Soltar, Descartar, cola de 3 en desorden, apagar con frenadas, borrar una
+  frenada, cliente que se va, otra petición que no espera a la frenada y reinicio del motor
+  con una frenada. También HTTPS real con `example.com`, retenida 25 segundos.
+  Las pruebas de todas las funciones anteriores siguen pasando.
+- Match & Replace: con mitmproxy real. Header, body (también binario y con gzip) y URL,
+  reglas rotas, orden, activar sin reiniciar y junto con Intercept. Con **Chrome real por
+  el proxy**, `httpbin.org` por HTTPS recibió el User-Agent cambiado y `example.com` cargó bien.
+  En una tanda fallaron la prueba de Intercept y la de A1 de forma intermitente. No guardé
+  el error de Intercept. Solas pasaron, y en la tanda completa siguiente también.
+
+**NO probado:**
+- Tu base real con la versión nueva, tu tráfico real y httpbin.org: las pruebas A2, A3, B1
+  y Borrar de arriba son las primeras con tus datos.
+- Borrar con el motor real corriendo: lo simulé con una conexión abierta a la base.
+- Interceptar con tu Chrome de mirador navegando de verdad: mi cliente de prueba fue un
+  programa, no un navegador. Sitios con HTTP/2 y muchas peticiones juntas son lo que más
+  conviene mirar en las pruebas B y D.
+- El diálogo del Fuzzer y **Detener**.
+- Pegar a mano en una ventana de Git Bash: lo ejecuté por programa, no con Paste.
+  Si al pegar sale `event not found` o se corta, avisame.
+- Si algo falla, mirá la ventana negra `mirador-interfaz`: ahí sale el error.
+
+---
+
+## Dudas y cosas incompletas (anotadas en vez de inventar)
+
+1. **El proxy escucha en toda tu red (`*:8080`).** Cualquiera en tu wifi podría
+   usarlo como proxy. No lo cambié porque dijiste que el motor quedara como está.
+   Arreglo sugerido: en `mirador/motor/__main__.py` agregar `"--listen-host", "127.0.0.1",`
+   a la lista de `mitmdump([...])`. (La interfaz sí la dejé solo en `127.0.0.1`.)
+2. **Repeater y Fuzzer envían directo, no por el proxy.** Sus envíos se guardan en la
+   base con su origen (`repeater` / `fuzzer`) y aparecen en el Historial. Como la tabla
+   muestra las últimas 500, un Fuzzer muy largo empuja las más viejas fuera de la vista
+   (siguen en la base).
+3. **Headers que se recalculan al reenviar:** `Content-Length`, `Transfer-Encoding`,
+   `Accept-Encoding`, `Connection` y `Proxy-Connection` no se mandan como están
+   escritos. Los pone `httpx`. Si necesitás probar algo con esos headers exactos
+   (por ejemplo, request smuggling), hoy no sirve.
+4. **Siempre sale por HTTP/1.1**, aunque la original fuera HTTP/2.
+5. **No verifica certificados** al reenviar (`verify=False`). Es a propósito para bug bounty.
+6. **Bodies binarios** (imágenes, protobuf, archivos) no se pueden editar: se ven como
+   `[contenido binario: N bytes]`. Si mandás eso al Repeater, se envía ese texto y no el original.
+7. **"Copiar como curl" es para bash (Git Bash, Linux, Mac).** En PowerShell o CMD no anda:
+   las comillas y `printf` son distintos, y en PowerShell 5.1 `curl` ni siquiera es curl.
+   No agregué una versión para PowerShell porque no la pediste; si la querés, es otro botón.
+8. **El comando va en una sola línea larga, a propósito.** Si tiene body, empieza con
+   `printf ... | curl`. Así los acentos, las rutas y los saltos de línea llegan exactos en
+   Windows; en varias líneas se rompían.
+9. **El curl no es 100% idéntico al navegador:** no lleva los headers de la lista del
+   punto 3 (los pone curl), y si la petición original no traía `User-Agent` o `Accept`,
+   curl agrega los suyos. Headers con acentos pueden llegar mal en Windows (el body no).
+10. **El curl lleva tus cookies y tokens** en texto plano: cuidado al pegarlo en un reporte o un chat.
+11. **Bodies muy grandes:** no probé un comando enorme. La línea de comandos de Windows
+    tiene un límite (unos 32 mil caracteres), pero el body va por `printf`, que no debería
+    tener ese límite. Dudoso hasta probarlo.
+12. **Con "Solo marcadas" prendido, una marcada vieja aparece igual**, aunque esté fuera de
+    las últimas 500. Con el interruptor apagado no se ve si es más vieja que esas 500.
+13. **Filas sin estrella en "Solo marcadas":** si la fila azul no está marcada, se oculta
+    mientras el interruptor esté prendido, pero su detalle sigue abajo. Al apagarlo vuelve azul.
+14. **Las marcas no tienen nota ni color a elegir:** es solo sí/no.
+15. **Los textos del pie de la tabla siguen en inglés** ("Records per page"). No se tocó.
+16. **El scope solo filtra lo que ves.** El motor sigue guardando todo: es la decisión
+    tomada en B1. Lo malo: la base sigue creciendo con el ruido. Y no limita nada: el
+    Repeater y el Fuzzer pueden enviar a cualquier dominio, aunque esté fuera del scope.
+17. **Un dominio incluye todos sus subdominios.** `*.ejemplo.com` y `ejemplo.com` significan
+    lo mismo, y no hay forma de excluir un subdominio. Mirá las reglas del programa de
+    bug bounty: si uno está prohibido, el scope no te lo va a frenar.
+18. **El scope se compara solo por dominio:** no distingue puerto, ruta ni http/https.
+19. **Dominios con acentos o ñ** (ej: `españa.com`) no los probé. El tráfico suele traerlos
+    en otro formato (`xn--...`), así que capaz haya que escribirlos así.
+20. **Velocidad con bases grandes:** con tus 478 filas tarda 10 ms. Medí solo eso. Si crece
+    en proporción, con 20 mil filas serían unos 0,4 segundos en cada refresco: dudoso
+    hasta probarlo, y solo mientras "Solo scope" esté prendido.
+21. **El campo Scope se comparte** entre pestañas del navegador, pero una pestaña ya abierta
+    no ve el cambio hasta que aprietes `F5`.
+22. **OneDrive puede tener copias de lo que borrás.** La carpeta está dentro de OneDrive:
+    si sincroniza `datos/mirador.db`, en la nube y en su historial de versiones pueden
+    quedar copias viejas con cookies y tokens. mirador no llega ahí. Conviene excluir
+    `datos/` de OneDrive o mover mirador a una carpeta que no se sincronice.
+23. **Borrar no alcanza a otros lugares:** el texto que ya mandaste al Repeater o al Fuzzer
+    sigue en esas pestañas hasta recargar, y lo que copiaste como curl sigue en tu portapapeles.
+    Tampoco borra el disco a bajo nivel: un SSD puede guardar copias internas.
+24. **Limpiar todo no frena la captura:** si el Chrome de mirador sigue abierto, entran
+    peticiones nuevas enseguida.
+25. **Con dos pestañas del panel abiertas:** si borrás una fila en una, la otra deja de
+    verla, pero conserva su detalle en pantalla hasta que elijas otra.
+26. **Borrar una fila suelta no achica el archivo:** el espacio se reutiliza después.
+    Solo **Limpiar todo** lo achica. Si el motor justo está escribiendo, puede quedar sin
+    achicar, y si no se pudo limpiar del todo sale un aviso naranja. Ese caso no lo pude
+    provocar en las pruebas.
+27. **No hay borrar varias filas a la vez** ni "borrar lo filtrado": solo una fila o todo.
+28. **Base muy grande:** Limpiar todo no se probó con tu base real de unos 77 MB. La interfaz
+    puede quedar quieta unos segundos mientras termina: dudoso hasta probarlo.
+29. **Interceptar frena TODO lo que pasa por el proxy**, como pediste, también el ruido de
+    Chrome (Google, actualizaciones). Con el interruptor prendido, muchas páginas piden
+    decenas de cosas y hay que soltarlas de a una. No hay "soltar todas" ni "frenar solo
+    el scope": no estaban pedidos. Por ahora, apagar el interruptor suelta todo.
+30. ~~No se puede editar la petición frenada.~~ Desde la Fase 2 sí (ver "Fase 2 — Intercept: editar").
+31. **Solo frena peticiones, no respuestas.** Tampoco frena los mensajes de un WebSocket ya
+    abierto: solo la petición que lo abre. No lo probé.
+32. **Repeater y Fuzzer no se frenan:** envían directo, sin pasar por el proxy.
+33. **"Descartar" le corta la conexión al navegador:** por eso Chrome muestra un error. Las
+    peticiones por HTTP/2 pueden verse distinto. Lo probé con HTTP/1.1, no con Chrome.
+34. **Frenar mucho tiempo:** retuve una petición HTTPS 25 segundos y funcionó. Con esperas
+    largas, el navegador o el servidor pueden cortar por su cuenta: dudoso, no lo medí.
+35. **Si el navegador cierra la pestaña** mientras está frenada, la petición queda como
+    `descartada` y no sale.
+36. **Dos pestañas del panel:** comparten el interruptor y la cola, porque salen de la base.
+37. **El proxy escucha en toda tu red** (punto 1). Con Interceptar prendido, también se
+    frenaría el tráfico de otro aparato que lo use.
+38. **Si el motor está apagado**, el interruptor se puede prender pero no frena nada.
+    No hay aviso de "motor apagado".
+39. **Editar `addon.py` con el motor prendido lo recarga solo.** mitmproxy recarga ese archivo,
+    pero no el resto del código. Eso pasó el 31/10 a las 10:17: el motor abierto siguió con
+    la versión vieja de la base, y lo más probable es que deje de guardar peticiones hasta
+    reiniciarlo (no lo confirmé en su ventana). Tu última fila guardada es de las 10:16:40.
+    Regla: después de cambiar código del motor, siempre reiniciar. La recarga también
+    apaga Interceptar.
+40. **Las reglas actúan en todos los sitios:** no respetan el scope. No estaba pedido.
+41. **Se guarda solo la versión modificada,** no la original. La fila dice `(regla)`, pero
+    no se puede ver qué decía antes. Si necesitás el original como evidencia, desactivá la regla.
+42. **Solo cambian peticiones, no respuestas.** Y Repeater y Fuzzer no pasan por las reglas.
+43. **No se puede agregar un header nuevo:** solo cambiar o eliminar uno existente. Para
+    eliminarlo, busca la línea entera y dejá **Reemplaza por** vacío.
+44. **En headers, la búsqueda ignora mayúsculas; en body y URL, no.** En headers mira la
+    línea `Nombre: valor`, de a una. Si el resultado queda sin `:`, esa regla se saltea.
+45. **Con Regex, `.` no cruza saltos de línea,** y para usar un grupo se escribe `\1`.
+    Sin Regex, todo se toma como texto literal.
+46. **Una regla rota se saltea** y la petición sigue sin ese cambio. El aviso sale solo en la
+    ventana negra del motor (`!!! regla #N salteada`), no en el panel.
+47. **Las reglas se aplican en orden, de arriba abajo,** y cada una ve el resultado de la
+    anterior. No se pueden reordenar ni editar: hay que borrar y volver a crear.
+48. **Una regex muy pesada** sobre un body grande puede frenar el proxy. No lo medí.
+49. **Cambiar el host con una regla de URL:** lo probé en HTTP local. En HTTPS no lo probé.
+50. **En la ventana del motor verás** `Lowercased 'User-Agent' header...`: es mitmproxy
+    adaptando el nombre a HTTP/2, y es normal. A veces también puede salir un
+    `ConnectionResetError` de `asyncio` cuando una conexión se corta: no viene de mirador.
+51. **El tacho de una regla no pide confirmación,** porque una regla se vuelve a crear fácil.
+7. **Fuzzer** (actualizado en la Fase 5: ya tiene varias posiciones y los 4 modos; ver esa sección):
+   - ~~una sola posición~~ ahora varias, con Sniper/Battering ram/Pitchfork/Cluster bomb,
+   - envíos de a uno (sin paralelismo; sí hay límite de "máx. por segundo"),
+   - no carga listas desde archivo (hay que pegarlas),
+   - en JSON solo detecta campos del primer nivel (para otros, marcá con `§` a mano).
+8. **La tabla muestra las últimas 500 peticiones.** El filtro busca solo entre esas.
+9. **Pantallas grandes:** las respuestas de más de 200 KB se ven recortadas (con aviso).
+10. **Datos de prueba:** en `datos/mirador.db` quedaron las peticiones #1 a #4 de mis
+    pruebas. No borré la base, como pediste. Si querés empezar de cero, borrala con
+    todo apagado.
+11. **HTTPS:** para ver tráfico HTTPS del navegador hay que instalar el certificado de
+    mitmproxy (con el motor corriendo y el navegador usando el proxy, entrá a http://mitm.it).
+12. ~~No hice ningún commit de git.~~ Desde la Fase 0 hay repo de git (ver Fase 0 → Parte 1).

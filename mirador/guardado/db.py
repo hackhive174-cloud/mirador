@@ -1,0 +1,376 @@
+# Funciones para crear la base, guardar y leer peticiones.
+# Solo usa sqlite3 (viene con Python): lo pueden usar el motor y la interfaz.
+
+import json
+import sqlite3
+from datetime import datetime
+
+from mirador.config import RUTA_DB
+
+# Una fila por petición. La respuesta se completa después, cuando llega.
+# Los headers se guardan como JSON: una lista de pares [nombre, valor],
+# así no se pierden los repetidos (por ejemplo, varios Set-Cookie).
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS peticiones (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha         TEXT NOT NULL,   -- fecha/hora de la petición (ISO)
+    metodo        TEXT NOT NULL,
+    url           TEXT NOT NULL,
+    req_headers   TEXT NOT NULL,   -- JSON
+    req_body      BLOB,
+    status        INTEGER,         -- NULL mientras no llegue respuesta
+    resp_headers  TEXT,            -- JSON
+    resp_body     BLOB,
+    origen        TEXT NOT NULL DEFAULT 'proxy',  -- proxy, repeater o fuzzer
+    marcada       INTEGER NOT NULL DEFAULT 0,     -- 1 si el usuario le puso estrella
+    intercepto    TEXT NOT NULL DEFAULT '',       -- ver "Interceptar" más abajo
+    modificada    INTEGER NOT NULL DEFAULT 0      -- 1 si Match & Replace la cambió
+)
+"""
+
+# Reglas de Match & Replace. lugar: header, body o url. regex y activa: 0 o 1.
+ESQUEMA_REGLAS = """
+CREATE TABLE IF NOT EXISTS reglas (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    lugar       TEXT NOT NULL,
+    buscar      TEXT NOT NULL,
+    reemplazar  TEXT NOT NULL,
+    regex       INTEGER NOT NULL DEFAULT 0,
+    activa      INTEGER NOT NULL DEFAULT 1
+)
+"""
+
+# Reglas de scope (Fase 3). tipo: incluir o excluir. patron: ver interfaz/scope.py.
+ESQUEMA_SCOPE = """
+CREATE TABLE IF NOT EXISTS scope_reglas (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipo    TEXT NOT NULL,
+    patron  TEXT NOT NULL,
+    activa  INTEGER NOT NULL DEFAULT 1
+)
+"""
+
+# Clave del interruptor "Interceptar" en la tabla "ajustes"
+CLAVE_INTERCEPTAR = "interceptar"
+
+
+# Opciones del usuario que tienen que sobrevivir a un reinicio (ej: el scope)
+ESQUEMA_AJUSTES = """
+CREATE TABLE IF NOT EXISTS ajustes (
+    clave  TEXT PRIMARY KEY,
+    valor  TEXT NOT NULL
+)
+"""
+
+
+def _agregar_columna(con, nombre, definicion) -> None:
+    """Las bases creadas con una versión anterior no tienen las columnas nuevas:
+    se agregan solas, y las filas viejas toman el valor por defecto."""
+    columnas = [c["name"] for c in con.execute("PRAGMA table_info(peticiones)")]
+    if nombre in columnas:
+        return
+    try:
+        con.execute(f"ALTER TABLE peticiones ADD COLUMN {nombre} {definicion}")
+    except sqlite3.OperationalError as error:
+        # El motor y la interfaz arrancan juntos: quizás el otro ya la agregó
+        if "duplicate column" not in str(error):
+            raise
+
+
+def conectar(ruta=RUTA_DB) -> sqlite3.Connection:
+    """Abre la base (la crea si no existe) y se asegura de que esté la tabla."""
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(ruta)
+    con.row_factory = sqlite3.Row  # las filas se leen como diccionarios
+    # WAL: permite que la interfaz lea mientras el motor escribe
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute(ESQUEMA)
+    con.execute(ESQUEMA_AJUSTES)
+    con.execute(ESQUEMA_REGLAS)
+    con.execute(ESQUEMA_SCOPE)
+    _agregar_columna(con, "origen", "TEXT NOT NULL DEFAULT 'proxy'")
+    _agregar_columna(con, "marcada", "INTEGER NOT NULL DEFAULT 0")
+    _agregar_columna(con, "intercepto", "TEXT NOT NULL DEFAULT ''")
+    _agregar_columna(con, "modificada", "INTEGER NOT NULL DEFAULT 0")
+    # 1 si la editaste en Intercept antes de soltarla
+    _agregar_columna(con, "editada", "INTEGER NOT NULL DEFAULT 0")
+    # Notas y tags por petición (Fase 6). tags: texto libre separado por comas.
+    _agregar_columna(con, "nota", "TEXT NOT NULL DEFAULT ''")
+    _agregar_columna(con, "tags", "TEXT NOT NULL DEFAULT ''")
+    con.commit()
+    return con
+
+
+def guardar_peticion(con, metodo, url, headers, body, origen="proxy", intercepto="", modificada=False) -> int:
+    """Guarda una petición nueva y devuelve su id.
+    origen dice de dónde salió: proxy, repeater o fuzzer.
+    intercepto vale "frenada" si el motor la está reteniendo.
+    modificada es True si Match & Replace la cambió."""
+    cursor = con.execute(
+        "INSERT INTO peticiones (fecha, metodo, url, req_headers, req_body, origen, intercepto, modificada)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            datetime.now().isoformat(timespec="seconds"),
+            metodo,
+            url,
+            json.dumps(headers),
+            body,
+            origen,
+            intercepto,
+            int(modificada),
+        ),
+    )
+    con.commit()
+    return cursor.lastrowid
+
+
+def guardar_respuesta(con, id_peticion, status, headers, body) -> None:
+    """Completa la fila de una petición con los datos de su respuesta."""
+    con.execute(
+        "UPDATE peticiones SET status = ?, resp_headers = ?, resp_body = ?"
+        " WHERE id = ?",
+        (status, json.dumps(headers), body, id_peticion),
+    )
+    con.commit()
+
+
+def ultimas_peticiones(con, cantidad=50) -> list:
+    """Devuelve las últimas peticiones, de la más nueva a la más vieja."""
+    return con.execute(
+        "SELECT * FROM peticiones ORDER BY id DESC LIMIT ?", (cantidad,)
+    ).fetchall()
+
+
+def resumen(con, cantidad=500, solo_marcadas=False, en_scope=None) -> list:
+    """Como ultimas_peticiones, pero sin los bodies (para la tabla en vivo).
+    Solo trae el largo de la respuesta, que es mucho más liviano.
+    Con solo_marcadas se filtra acá y no en la tabla: así aparecen también
+    las marcadas que ya quedaron fuera de las últimas 'cantidad' peticiones.
+    en_scope es una función opcional que recibe la url y dice si va o no;
+    también se aplica antes del LIMIT, para que el ruido no tape lo que importa."""
+    condiciones = []
+    if solo_marcadas:
+        condiciones.append("marcada = 1")
+    if en_scope:
+        # Le presta la función de Python a SQLite para usarla dentro de la consulta
+        con.create_function("en_scope", 1, en_scope)
+        condiciones.append("en_scope(url)")
+    donde = "WHERE " + " AND ".join(condiciones) if condiciones else ""
+    return con.execute(
+        "SELECT id, fecha, metodo, url, status, length(resp_body) AS largo, origen, marcada,"
+        f" intercepto, modificada, editada, tags FROM peticiones {donde} ORDER BY id DESC LIMIT ?",
+        (cantidad,),
+    ).fetchall()
+
+
+def contar(con) -> tuple:
+    """Devuelve (total de peticiones, cuántas están marcadas)."""
+    fila = con.execute("SELECT count(*), coalesce(sum(marcada), 0) FROM peticiones").fetchone()
+    return fila[0], fila[1]
+
+
+def _vaciar_wal(con) -> bool:
+    """Pasa todo al archivo principal y deja vacío el .db-wal, que todavía tiene
+    copias de lo borrado. Devuelve False si otro proceso no lo dejó terminar."""
+    ocupado = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+    return ocupado == 0
+
+
+def borrar_peticion(con, id_peticion) -> bool:
+    """Borra una petición de la base. Devuelve True si no quedó ningún resto.
+    secure_delete: pisa con ceros lo borrado (hay cookies y tokens);
+    sin eso, SQLite solo lo marca como libre y sigue dentro del archivo."""
+    con.execute("PRAGMA secure_delete = ON")
+    con.execute("DELETE FROM peticiones WHERE id = ?", (id_peticion,))
+    con.commit()
+    return _vaciar_wal(con)
+
+
+def borrar_todo(con) -> bool:
+    """Borra todas las peticiones. Devuelve True si no quedó ningún resto.
+    Los ajustes (como el scope) se conservan, y los ids nuevos siguen desde el
+    último: gracias a AUTOINCREMENT nunca se reutilizan."""
+    con.execute("PRAGMA secure_delete = ON")
+    con.execute("DELETE FROM peticiones")
+    con.commit()
+    try:
+        con.execute("VACUUM")  # achica el archivo: sin esto, ocupa lo mismo que antes
+    except sqlite3.OperationalError:
+        pass  # si el motor justo estaba escribiendo, solo queda sin achicar
+    return _vaciar_wal(con)
+
+
+# ---------- Match & Replace ----------
+
+def todas_las_reglas(con) -> list:
+    return con.execute("SELECT * FROM reglas ORDER BY id").fetchall()
+
+
+def reglas_activas(con) -> list:
+    """Las reglas prendidas. El motor las lee en cada petición, por eso
+    activar o desactivar una rige enseguida, sin reiniciar nada."""
+    return con.execute("SELECT * FROM reglas WHERE activa = 1 ORDER BY id").fetchall()
+
+
+def agregar_regla(con, lugar, buscar, reemplazar, regex) -> None:
+    con.execute(
+        "INSERT INTO reglas (lugar, buscar, reemplazar, regex) VALUES (?, ?, ?, ?)",
+        (lugar, buscar, reemplazar, int(regex)),
+    )
+    con.commit()
+
+
+def alternar_regla(con, id_regla) -> None:
+    con.execute("UPDATE reglas SET activa = 1 - activa WHERE id = ?", (id_regla,))
+    con.commit()
+
+
+def borrar_regla(con, id_regla) -> None:
+    con.execute("DELETE FROM reglas WHERE id = ?", (id_regla,))
+    con.commit()
+
+
+# ---------- Scope: incluir / excluir (Fase 3) ----------
+
+def reglas_scope(con, solo_activas=False) -> list:
+    donde = "WHERE activa = 1" if solo_activas else ""
+    return con.execute(f"SELECT * FROM scope_reglas {donde} ORDER BY tipo, id").fetchall()
+
+
+def agregar_regla_scope(con, tipo, patron) -> None:
+    con.execute("INSERT INTO scope_reglas (tipo, patron) VALUES (?, ?)", (tipo, patron))
+    con.commit()
+
+
+def alternar_regla_scope(con, id_regla) -> None:
+    con.execute("UPDATE scope_reglas SET activa = 1 - activa WHERE id = ?", (id_regla,))
+    con.commit()
+
+
+def borrar_regla_scope(con, id_regla) -> None:
+    con.execute("DELETE FROM scope_reglas WHERE id = ?", (id_regla,))
+    con.commit()
+
+
+def urls_capturadas(con) -> list:
+    """Todas las peticiones, sin bodies (para armar el Sitemap)."""
+    return con.execute("SELECT id, metodo, url, status FROM peticiones ORDER BY id").fetchall()
+
+
+# ---------- Notas y tags (Fase 6) ----------
+
+def guardar_nota_tags(con, id_peticion, nota, tags) -> None:
+    con.execute("UPDATE peticiones SET nota = ?, tags = ? WHERE id = ?", (nota, tags, id_peticion))
+    con.commit()
+
+
+def para_exportar(con, solo_marcadas=False) -> list:
+    """Las peticiones completas (con bodies) para exportar la revisión, de la más vieja
+    a la más nueva. Con solo_marcadas, solo las que tienen estrella."""
+    donde = "WHERE marcada = 1" if solo_marcadas else ""
+    return con.execute(f"SELECT * FROM peticiones {donde} ORDER BY id").fetchall()
+
+
+# ---------- Interceptar ----------
+# El motor y la interfaz son dos programas separados: se avisan por la base.
+# La columna "intercepto" pasa por estos valores:
+#   ""            -> petición normal
+#   "frenada"     -> el motor la retiene y espera una decisión
+#   "soltar"      -> la interfaz pidió soltarla (el motor la deja seguir y vuelve a "")
+#   "descartar"   -> la interfaz pidió descartarla
+#   "descartada"  -> no salió a la web
+
+
+def interceptando(con) -> bool:
+    """True si el interruptor "Interceptar" está prendido."""
+    return leer_ajuste(con, CLAVE_INTERCEPTAR, "0") == "1"
+
+
+def cambiar_interceptar(con, prendido) -> None:
+    guardar_ajuste(con, CLAVE_INTERCEPTAR, "1" if prendido else "0")
+
+
+def frenadas(con) -> list:
+    """Las peticiones que esperan una decisión, de la más vieja a la más nueva."""
+    return con.execute(
+        "SELECT id, fecha, metodo, url FROM peticiones WHERE intercepto = 'frenada' ORDER BY id"
+    ).fetchall()
+
+
+def decidir(con, id_peticion, decision) -> None:
+    """Anota "soltar" o "descartar". Solo vale si la petición sigue frenada."""
+    con.execute(
+        "UPDATE peticiones SET intercepto = ? WHERE id = ? AND intercepto = 'frenada'",
+        (decision, id_peticion),
+    )
+    con.commit()
+
+
+def soltar_editada(con, id_peticion, metodo, url, headers, body) -> bool:
+    """Guarda la petición editada en Intercept y anota "soltar", todo junto.
+    Solo vale si la petición sigue frenada. Devuelve False si ya no lo estaba
+    (por ejemplo, apagaste el interruptor y el motor ya la soltó como venía)."""
+    cursor = con.execute(
+        "UPDATE peticiones SET metodo = ?, url = ?, req_headers = ?, req_body = ?,"
+        " editada = 1, intercepto = 'soltar' WHERE id = ? AND intercepto = 'frenada'",
+        (metodo, url, json.dumps(headers), body, id_peticion),
+    )
+    con.commit()
+    return cursor.rowcount == 1
+
+
+def actualizar_peticion(con, id_peticion, metodo, url, headers, body) -> None:
+    """Reescribe la petición guardada con lo que de verdad salió (lo usa el motor
+    después de aplicar una edición de Intercept)."""
+    con.execute(
+        "UPDATE peticiones SET metodo = ?, url = ?, req_headers = ?, req_body = ? WHERE id = ?",
+        (metodo, url, json.dumps(headers), body, id_peticion),
+    )
+    con.commit()
+
+
+def estado_intercepto(con, id_peticion):
+    """Devuelve el valor de "intercepto", o None si la petición ya no existe."""
+    fila = con.execute("SELECT intercepto FROM peticiones WHERE id = ?", (id_peticion,)).fetchone()
+    return fila["intercepto"] if fila else None
+
+
+def poner_intercepto(con, id_peticion, valor) -> None:
+    con.execute("UPDATE peticiones SET intercepto = ? WHERE id = ?", (valor, id_peticion))
+    con.commit()
+
+
+def reiniciar_intercepto(con) -> None:
+    """Al arrancar el motor: el interruptor vuelve a apagado, para que un olvido no
+    deje el navegador colgado. Las que quedaron frenadas ya no existen en el motor."""
+    cambiar_interceptar(con, False)
+    con.execute(
+        "UPDATE peticiones SET intercepto = 'descartada'"
+        " WHERE intercepto IN ('frenada', 'soltar', 'descartar')"
+    )
+    con.commit()
+
+
+def leer_ajuste(con, clave, por_defecto="") -> str:
+    """Devuelve una opción guardada, o por_defecto si todavía no existe."""
+    fila = con.execute("SELECT valor FROM ajustes WHERE clave = ?", (clave,)).fetchone()
+    return fila["valor"] if fila else por_defecto
+
+
+def guardar_ajuste(con, clave, valor) -> None:
+    """Guarda una opción (la crea o la reemplaza)."""
+    con.execute("INSERT OR REPLACE INTO ajustes (clave, valor) VALUES (?, ?)", (clave, valor))
+    con.commit()
+
+
+def alternar_marca(con, id_peticion) -> None:
+    """Le pone la estrella a una petición, o se la saca si ya la tenía."""
+    con.execute("UPDATE peticiones SET marcada = 1 - marcada WHERE id = ?", (id_peticion,))
+    con.commit()
+
+
+def obtener(con, id_peticion):
+    """Devuelve una petición completa (con bodies), o None si no existe."""
+    return con.execute(
+        "SELECT * FROM peticiones WHERE id = ?", (id_peticion,)
+    ).fetchone()
