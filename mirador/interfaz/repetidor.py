@@ -83,10 +83,14 @@ class Repetidor:
                         self.req_hex = ui.html("", sanitize=False).classes("w-full")
                 self.tabs_req.on_value_change(lambda _: self.pintar_request())
             with ui.column().classes("w-[24rem] flex-none gap-0"):
-                # El buscador de la respuesta va acá arriba, ocupando el mismo alto que
-                # a la izquierda tienen el label "Request" + las pestañas, para que el
-                # borde de arriba del Inspector quede alineado con el de la caja Raw.
-                with ui.row().classes("w-full items-center gap-2 no-wrap").style("height:53px"):
+                # Espaciador invisible: copia el label "Request" + las pestañas de la
+                # izquierda, para que el buscador arranque a la altura del borde de
+                # arriba de la caja Raw (ocupa lugar, no se ve).
+                ui.label("Request").classes("text-sm font-bold").style("visibility:hidden")
+                with ui.tabs().props("dense align=left no-caps").classes("text-sm").style("visibility:hidden"):
+                    ui.tab("Pretty")
+                # Buscador de la respuesta, arriba del Inspector y alineado con la caja Raw.
+                with ui.row().classes("w-full items-center gap-2 no-wrap mb-2"):
                     self.buscar = ui.input(placeholder="Search response").props(
                         "dense outlined clearable").classes("grow")
                     self.buscar.on_value_change(lambda _: self.pintar_response())

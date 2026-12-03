@@ -71,7 +71,12 @@ class Intercept:
                     with ui.tab_panel(tab_raw).classes("p-0"):
                         # Editable: lo que cambies acá sale al apretar Forward (método, ruta, headers y body)
                         self.caja = caja_texto("", filas=22)
-            with ui.column().classes("w-[26rem] flex-none"):
+            with ui.column().classes("w-[26rem] flex-none gap-0"):
+                # Barra de pestañas invisible: ocupa el mismo alto que las pestañas
+                # Pretty/Raw de la izquierda, para que el borde de arriba del Inspector
+                # quede alineado con el de la caja Raw (ocupa lugar, no se ve).
+                with ui.tabs().props("dense align=left no-caps").classes("text-sm").style("visibility:hidden"):
+                    ui.tab("Pretty")
                 # Clic en un parámetro del Inspector -> lo cambiás y se reescribe Raw
                 self.inspector = Inspector(al_editar=self.editado_en_inspector)
         # Pretty se redibuja al entrar a la pestaña (así ve lo último que editaste en Raw)
