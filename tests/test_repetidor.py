@@ -4,7 +4,7 @@
 
 import unittest
 
-from mirador.interfaz import repetidor
+from mirador.interfaz import http_crudo, repetidor
 
 
 class TestVolcadoHex(unittest.TestCase):
@@ -48,6 +48,32 @@ class TestResaltar(unittest.TestCase):
         html_, cuenta = repetidor.resaltar("busca <script> aca", "<script>")
         self.assertEqual(cuenta, 1)
         self.assertIn("<mark>&lt;script&gt;</mark>", html_)
+
+
+class TestUnirCookies(unittest.TestCase):
+    def test_varias_cookies_se_juntan_en_una(self):
+        # Como manda el navegador por HTTP/2: dos headers 'cookie' separados.
+        headers = [("host", "x"), ("cookie", "Admin=false"),
+                   ("cookie", "session=abc"), ("accept", "*/*")]
+        self.assertEqual(http_crudo.unir_cookies(headers), [
+            ("host", "x"), ("cookie", "Admin=false; session=abc"), ("accept", "*/*")])
+
+    def test_mantiene_el_orden_y_la_posicion_de_la_primera(self):
+        headers = [("cookie", "a=1"), ("x-test", "1"), ("cookie", "b=2")]
+        self.assertEqual(http_crudo.unir_cookies(headers), [
+            ("cookie", "a=1; b=2"), ("x-test", "1")])
+
+    def test_una_sola_cookie_queda_igual(self):
+        headers = [("cookie", "a=1"), ("accept", "*/*")]
+        self.assertEqual(http_crudo.unir_cookies(headers), headers)
+
+    def test_sin_cookies_queda_igual(self):
+        headers = [("host", "x"), ("accept", "*/*")]
+        self.assertEqual(http_crudo.unir_cookies(headers), headers)
+
+    def test_no_es_sensible_a_mayusculas(self):
+        headers = [("Cookie", "a=1"), ("cookie", "b=2")]
+        self.assertEqual(http_crudo.unir_cookies(headers), [("Cookie", "a=1; b=2")])
 
 
 if __name__ == "__main__":

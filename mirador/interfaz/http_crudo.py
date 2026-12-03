@@ -33,6 +33,24 @@ HEADERS_IGNORADOS = {
 }
 
 
+def unir_cookies(headers):
+    """HTTP/2 permite varios headers 'cookie' (el navegador parte las cookies así),
+    pero HTTP/1.1 —el que usa httpx al reenviar— no, y muchos servidores devuelven
+    400 'Duplicate header names are not allowed'. Los juntamos en un solo 'Cookie:'
+    separados por '; ', como hace el navegador al pasar de HTTP/2 a HTTP/1.1."""
+    cookies = [v for n, v in headers if n.lower() == "cookie" and v]
+    if len(cookies) <= 1:
+        return headers
+    unido, puesto, resultado = "; ".join(cookies), False, []
+    for nombre, valor in headers:
+        if nombre.lower() != "cookie":
+            resultado.append((nombre, valor))
+        elif not puesto:  # la primera 'cookie' lleva todas juntas; las demás se descartan
+            resultado.append((nombre, unido))
+            puesto = True
+    return resultado
+
+
 def body_a_texto(body, recortar=True) -> str:
     """Convierte un body (bytes) a texto para mostrarlo/editarlo."""
     if not body:
@@ -233,7 +251,7 @@ async def sondear(cliente, metodo, url, headers) -> dict:
     La usa Discovery: prueba miles de rutas y solo guarda las que existen
     (con guardar_resultado). Devuelve status, largo, milis, headers y content,
     o un diccionario con 'error' si la conexión falló."""
-    headers = [(n, v) for n, v in headers if n.lower() not in HEADERS_IGNORADOS]
+    headers = unir_cookies([(n, v) for n, v in headers if n.lower() not in HEADERS_IGNORADOS])
     inicio = time.perf_counter()
     try:
         r = await cliente.request(metodo, url, headers=headers)
@@ -269,7 +287,7 @@ async def enviar(texto: str, origen: str, timeout=30.0) -> dict:
     except ValueError as error:
         return {"error": str(error)}
 
-    headers = [(n, v) for n, v in headers if n.lower() not in HEADERS_IGNORADOS]
+    headers = unir_cookies([(n, v) for n, v in headers if n.lower() not in HEADERS_IGNORADOS])
     contenido = body.encode("utf-8") or None
 
     # Se guarda antes de enviar: si la conexión falla, queda sin status (como en el proxy)
