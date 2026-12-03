@@ -127,12 +127,16 @@ class Mirador:
         print(f"<<< #{id_peticion} {respuesta.status_code} {flow.request.pretty_url}")
 
     # mitmproxy llama a este método por cada mensaje de un WebSocket ya abierto
-    # (cada "Send" del chat, en los dos sentidos). Solo lo CAPTURAMOS para verlo en
-    # el Historial: no se frena ni se edita. El Intercept de WebSockets sigue fuera
-    # de alcance (ver SPEC.md); frenar un frame podría colgar el socket.
-    def websocket_message(self, flow: http.HTTPFlow) -> None:
+    # (cada "Send" del chat, en los dos sentidos). Lo capturamos en el Historial y,
+    # si Interceptar está prendido, lo frenamos igual que a una petición HTTP: se
+    # puede editar su contenido en la pestaña Intercept y soltarlo o descartarlo.
+    # Es "async" para esperar la decisión sin frenar las otras conexiones: mitmproxy
+    # suspende este WebSocket hasta que el método termina, y solo reenvía el frame
+    # si no se hizo drop() (con el contenido que tenga, por si lo editaste).
+    async def websocket_message(self, flow: http.HTTPFlow) -> None:
         # El último mensaje de la lista es el que acaba de llegar
         mensaje = flow.websocket.messages[-1]
+        frenar = db.interceptando(self.con)
         # from_client: lo mandó el navegador (ida, "WS→"). Si no, vino del servidor
         # (vuelta, "WS←"). Las flechas solo se guardan/muestran en la interfaz (web,
         # UTF-8); en la consola se imprime ASCII para no romper en Windows.
@@ -144,9 +148,53 @@ class Mirador:
             [],  # un frame de WebSocket no tiene headers propios
             bytes(mensaje.content),
             origen="websocket",
+            intercepto="frenada" if frenar else "",
         )
         direccion = "OUT" if mensaje.from_client else "IN "
         print(f"=W= #{id_mensaje} {direccion} {flow.request.pretty_url} ({len(mensaje.content)} bytes)")
+        if frenar:
+            await self.esperar_decision_ws(flow, id_mensaje, mensaje)
+
+    async def esperar_decision_ws(self, flow: http.HTTPFlow, id_mensaje: int, mensaje) -> None:
+        """Retiene un frame hasta tu decisión. Nada frenado se reenvía sin tu OK: si
+        descartás, se hace drop() (el frame no llega al otro lado); si lo soltás y lo
+        editaste, sale con tu contenido; si se cierra el socket o hay error, drop()."""
+        print(f"||| #{id_mensaje} WS frenada")
+        try:
+            while True:
+                await asyncio.sleep(ESPERA_DECISION)
+                estado = db.estado_intercepto(self.con, id_mensaje)
+                if estado is None:  # borraste la fila mientras estaba frenada
+                    self.descartar_ws(mensaje, id_mensaje)
+                    return
+                # Descartar pesa más que apagar el interruptor; si el socket ya cerró,
+                # el frame no tiene a dónde ir
+                if estado == "descartar" or flow.websocket.timestamp_end is not None:
+                    self.descartar_ws(mensaje, id_mensaje)
+                    return
+                if estado == "soltar" or not db.interceptando(self.con):
+                    # Si lo editaste antes de soltarlo, sale con tus cambios
+                    if estado == "soltar":
+                        self.aplicar_edicion_ws(id_mensaje, mensaje)
+                    db.poner_intercepto(self.con, id_mensaje, "")
+                    print(f"--> #{id_mensaje} WS soltada")
+                    return
+        except Exception as error:
+            print(f"!!! #{id_mensaje} error esperando la decisión (WS): {error}")
+            self.descartar_ws(mensaje, id_mensaje)
+
+    def descartar_ws(self, mensaje, id_mensaje: int) -> None:
+        mensaje.drop()  # mitmproxy no reenvía un frame con dropped=True
+        db.poner_intercepto(self.con, id_mensaje, "descartada")
+        print(f"xxx #{id_mensaje} WS descartada")
+
+    def aplicar_edicion_ws(self, id_mensaje: int, mensaje) -> None:
+        """Si la fila tiene editada=1, le pone al frame el contenido que escribiste."""
+        fila = db.obtener(self.con, id_mensaje)
+        if fila is None or not fila["editada"]:
+            return  # sin edición: sale como venía
+        mensaje.content = bytes(fila["req_body"] or b"")
+        print(f"~~~ #{id_mensaje} WS editada ({len(mensaje.content)} bytes)")
 
     # Al apagar mitmproxy, cerramos la base prolijamente
     def done(self) -> None:

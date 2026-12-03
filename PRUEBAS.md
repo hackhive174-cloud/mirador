@@ -1370,10 +1370,11 @@ Sitemap · Decoder · Comparer.
     decenas de cosas y hay que soltarlas de a una. No hay "soltar todas" ni "frenar solo
     el scope": no estaban pedidos. Por ahora, apagar el interruptor suelta todo.
 30. ~~No se puede editar la petición frenada.~~ Desde la Fase 2 sí (ver "Fase 2 — Intercept: editar").
-31. **Solo frena peticiones, no respuestas.** Tampoco frena los mensajes de un WebSocket ya
-    abierto: el Intercept no toca los frames. Pero ahora **sí se capturan**: cada frame del
-    chat aparece en el Historial (`WS→` ida, `WS←` vuelta) con su contenido, para verlo y
-    mandarlo al Comparer. Solo ver, no frenar ni editar.
+31. **Solo frena peticiones HTTP, no respuestas.** Los mensajes de un WebSocket ya abierto
+    ahora **sí se capturan y se frenan**: cada frame aparece en el Historial (`WS→` ida,
+    `WS←` vuelta) con su contenido, se puede mandar al Comparer, y con Interceptar prendido
+    (el mismo interruptor) se frena para editar el contenido y hacer Forward/Drop. Ojo: con
+    Interceptar prendido se frenan todos los frames del chat, de a uno.
 32. **Repeater y Fuzzer no se frenan:** envían directo, sin pasar por el proxy.
 33. **"Descartar" le corta la conexión al navegador:** por eso Chrome muestra un error. Las
     peticiones por HTTP/2 pueden verse distinto. Lo probé con HTTP/1.1, no con Chrome.

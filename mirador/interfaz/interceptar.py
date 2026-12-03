@@ -3,6 +3,7 @@
 # Quien retiene las peticiones es el motor; acá se anota la decisión en la base,
 # que es por donde se hablan los dos programas.
 
+import html
 import json
 
 from nicegui import ui
@@ -25,6 +26,7 @@ class Intercept:
         self.a_comparer = a_comparer
         self.elegida = None  # id de la petición que se está mostrando
         self.fila = None     # esa petición, como está en la base
+        self.es_ws = False   # True si lo frenado es un frame de WebSocket (no una petición)
         self.base = ""       # "https://sitio.com": se le pega la ruta de la primera línea
         self.original = ""   # texto de la elegida tal como llegó (para ver si la editaste)
         self.firma = None    # para no redibujar si nada cambió
@@ -120,12 +122,17 @@ class Intercept:
             finally:
                 con.close()
         if self.fila is None:
+            self.es_ws = False
             self.base = ""
             self.original = ""
             self.caja.value = ""
             self.comentario.value = ""
             self.candado.set_visibility(False)
             self.pintar_pretty()
+            return
+        self.es_ws = self.fila["origen"] == "websocket"
+        if self.es_ws:
+            self.mostrar_frame_ws()
             return
         url = self.fila["url"]
         self.base = http_crudo.base_de(url)
@@ -136,9 +143,32 @@ class Intercept:
         self.comentario.value = self.fila["nota"]
         self.pintar_pretty()
 
+    def mostrar_frame_ws(self):
+        """Un frame de WebSocket solo tiene contenido (ni método/URL/headers): en la
+        caja se edita ese contenido, y con Forward sale así (o se descarta con Drop)."""
+        f = self.fila
+        self.base = ""
+        sentido = "client → server" if f["metodo"] == "WS→" else "server → client"
+        self.titulo.text = f"WebSocket frame ({sentido})   (#{f['id']}, {f['fecha'][11:]})"
+        self.candado.set_visibility(f["url"].startswith("https://"))  # wss://
+        self.original = http_crudo.body_a_texto(f["req_body"], recortar=False)
+        self.caja.value = self.original
+        self.comentario.value = f["nota"]
+        self.pintar_pretty()
+
     def pintar_pretty(self):
         """Redibuja Pretty con lo que hay en Raw. Solo si se está viendo: con bodies
         grandes, armar el HTML en cada tecla sería lento. El Inspector va siempre."""
+        if self.es_ws:
+            # Un frame no es HTTP: el Inspector no aplica y Pretty solo muestra el texto
+            self.inspector.mostrar("")
+            if self.pestanas.value == self.tab_pretty or self.pestanas.value == "Pretty":
+                self.vista_pretty.set_content(
+                    "<pre style='white-space:pre-wrap;word-break:break-word;margin:0;"
+                    "font-family:ui-monospace,monospace;font-size:13px'>"
+                    f"{html.escape(self.caja.value)}</pre>"
+                )
+            return
         self.inspector.mostrar(self.caja.value)
         if self.pestanas.value == self.tab_pretty or self.pestanas.value == "Pretty":
             self.vista_pretty.set_content(pretty.a_html(self.caja.value))
@@ -178,6 +208,9 @@ class Intercept:
         if fila is None:
             ui.notify("That request no longer exists", type="warning")
             return
+        if self.es_ws:
+            self.soltar_ws(con, fila)
+            return
         try:
             edicion = http_crudo.armar_edicion(self.caja.value, self.original, fila["req_body"], self.base)
         except ValueError as error:
@@ -191,10 +224,26 @@ class Intercept:
         else:
             ui.notify("It was no longer held: your edits were not applied", type="warning")
 
+    def soltar_ws(self, con, fila):
+        """Forward de un frame de WebSocket. Si cambiaste el contenido, sale editado."""
+        if self.caja.value == self.original:
+            db.decidir(con, self.elegida, "soltar")  # sin cambios: sale como llegó
+            return
+        nuevo = self.caja.value.encode("utf-8")
+        # Solo cambia el contenido (req_body); método, URL y headers quedan igual
+        if db.soltar_editada(con, self.elegida, fila["metodo"], fila["url"],
+                             json.loads(fila["req_headers"] or "[]"), nuevo):
+            ui.notify("Frame forwarded with your edits", type="positive")
+        else:
+            ui.notify("It was no longer held: your edits were not applied", type="warning")
+
     # ----- Action -----
 
     def texto_completo(self):
-        """La caja (con tus cambios) en el formato de URL completa de las otras pestañas."""
+        """La caja (con tus cambios) en el formato de URL completa de las otras pestañas.
+        Para un frame de WebSocket va el contenido tal cual (lo usa el Comparer)."""
+        if self.es_ws:
+            return self.caja.value
         try:
             return http_crudo.burp_a_completo(self.caja.value, self.base, self.original, self.fila["req_body"])
         except ValueError as error:
@@ -202,6 +251,9 @@ class Intercept:
             return None
 
     def enviar(self, destino):
+        if self.es_ws:
+            ui.notify("Send to Repeater/Fuzzer is not available for a WebSocket frame", type="warning")
+            return
         texto = self.texto_completo()
         if texto is not None:
             destino(texto)
@@ -212,11 +264,14 @@ class Intercept:
             self.a_comparer(lado, texto, self.elegida, "peticion")
 
     async def copiar_url(self):
-        try:
-            url = http_crudo.parsear(self.caja.value, self.base)[1]
-        except ValueError as error:
-            ui.notify(f"Can't read the request: {error}", type="negative")
-            return
+        if self.es_ws:
+            url = self.fila["url"]
+        else:
+            try:
+                url = http_crudo.parsear(self.caja.value, self.base)[1]
+            except ValueError as error:
+                ui.notify(f"Can't read the request: {error}", type="negative")
+                return
         copiado = await ui.run_javascript(
             f"try {{ await navigator.clipboard.writeText({json.dumps(url)}); return true; }}"
             " catch (error) { return false; }"
@@ -240,8 +295,9 @@ class Intercept:
         if self.interruptor.value != prendido:
             self.interruptor.value = prendido
         self.pintar_interruptor(prendido)
-        # El Inspector sigue lo que vas editando en Raw (solo se redibuja si cambió)
-        self.inspector.mostrar(self.caja.value)
+        # El Inspector sigue lo que vas editando en Raw (un frame de WS no es HTTP:
+        # queda vacío). Solo se redibuja si cambió.
+        self.inspector.mostrar("" if self.es_ws else self.caja.value)
 
         self.insignia.text = str(len(filas))
         self.insignia.set_visibility(bool(filas))

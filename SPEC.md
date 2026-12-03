@@ -111,9 +111,11 @@ Ref: Burp docs → Intruder → attack types.
 - **Notas / tags** por petición.
 - **Aviso al enviar fuera de scope** desde Repeater/Fuzzer (seguridad).
 - **Exportar la revisión** (todas o solo ★) a JSON y a .txt legible, como evidencia.
-- **Captura de WebSockets**: cada frame del chat (ida `WS→` y vuelta `WS←`) aparece en el
-  Historial con su contenido y se puede mandar al Comparer. Es solo **ver**: no se frena ni
-  se edita (el Intercept de WS sigue fuera de alcance; ver abajo).
+- **WebSockets**: cada frame del chat (ida `WS→` y vuelta `WS←`) aparece en el Historial con
+  su contenido y se puede mandar al Comparer. Con **Interceptar** prendido (el mismo
+  interruptor que las peticiones HTTP) los frames también se frenan: se edita el contenido en
+  la pestaña Intercept y se suelta (**Forward**) o se descarta (**Drop**, no llega al otro
+  lado). Burp solo lo tiene en la edición paga.
 
 ### Fase 7 — Discovery (estilo feroxbuster)
 - Pestaña **Discovery**: prueba `URL base + palabra` por cada palabra de una wordlist.
@@ -132,13 +134,13 @@ Ref: Burp docs → Intruder → attack types.
 - Scanner activo de vulnerabilidades.
 - Collaborator (detección out-of-band / ciega).
 - Sistema de extensiones (BApp).
-- Intercept (frenar / editar / descartar) de WebSockets. La **captura para verlos** sí está.
 
 ---
 
 ## Decisiones abiertas (confirmar antes de empezar)
 
-- WebSockets: **captura implementada** (solo ver en el Historial). Frenar/editar frames:
-  **NO** por ahora (riesgo de colgar el socket si queda el Intercept prendido).
+- WebSockets: **captura e Intercept implementados** (ver, frenar, editar, descartar frames
+  con el mismo interruptor). Nota: si dejás Interceptar prendido, los frames del chat se
+  frenan de a uno y hay que soltarlos a mano.
 - ¿`mirador` se mueve a un repo/carpeta fuera de OneDrive? **Recomendado SÍ.**
 - Match & Replace: ¿ya lo terminó Claude Code? Si sí, la Fase 1 es solo verificar.
