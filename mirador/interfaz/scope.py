@@ -117,14 +117,14 @@ def explicar(url, preparadas):
     """Devuelve (en_scope, motivo) para mostrar en pantalla."""
     incluir, excluir = preparadas
     if not incluir:
-        return False, "no hay reglas de incluir activas"
+        return False, "no active include rules"
     excluye = next((texto for texto, p in excluir if coincide_patron(url, p)), None)
     if excluye:
-        return False, f"la excluye: {excluye}"
+        return False, f"excluded by: {excluye}"
     incluye = next((texto for texto, p in incluir if coincide_patron(url, p)), None)
     if incluye:
-        return True, f"la incluye: {incluye}"
-    return False, "no coincide con ninguna regla de incluir"
+        return True, f"included by: {incluye}"
+    return False, "does not match any include rule"
 
 
 def en_scope(url, preparadas):
@@ -154,7 +154,7 @@ def cargar(con=None):
 
 def resumen(preparadas):
     incluir, excluir = preparadas
-    return f"{len(incluir)} incluir · {len(excluir)} excluir"
+    return f"{len(incluir)} include · {len(excluir)} exclude"
 
 
 def importar_patrones(con, incluir, excluir):
@@ -212,4 +212,4 @@ def aviso_migracion(con):
     pasadas = db.leer_ajuste(con, CLAVE_MIGRADAS)
     if not pasadas:
         return ""
-    return f"Tu campo Scope de antes se pasó a reglas de incluir: {pasadas}"
+    return f"Your old Scope field was converted to include rules: {pasadas}"

@@ -112,6 +112,16 @@ Ref: Burp docs → Intruder → attack types.
 - **Aviso al enviar fuera de scope** desde Repeater/Fuzzer (seguridad).
 - **Exportar la revisión** (todas o solo ★) a JSON y a .txt legible, como evidencia.
 
+### Fase 7 — Discovery (estilo feroxbuster)
+- Pestaña **Discovery**: prueba `URL base + palabra` por cada palabra de una wordlist.
+- Wordlist incluida: `mirador/listas/common.txt` (SecLists, MIT). También propia (pegar/cargar).
+- Códigos que cuentan como hallazgo, en paralelo, máx. por segundo.
+- **Recursión** en directorios (`/admin` → `/admin/`), con profundidad máxima; no entra a
+  directorios fuera de scope.
+- Solo se guardan los hallazgos (origen `discovery`): aparecen en Historial y Sitemap.
+- Pendiente para más adelante: extensiones (`-x`), auto-filtro de falsos 404 (wildcard).
+✅ "Corro Discovery contra el objetivo y encuentra `/panel` y, por recursión, `/panel/config`."
+
 ---
 
 ## Fuera de alcance (por ahora)

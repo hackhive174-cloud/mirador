@@ -12,6 +12,7 @@
 import json
 import shlex
 import time
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -37,10 +38,10 @@ def body_a_texto(body, recortar=True) -> str:
     if not body:
         return ""
     if b"\x00" in body[:2000]:
-        return f"[contenido binario: {len(body)} bytes, no se muestra]"
+        return f"[binary content: {len(body)} bytes, not shown]"
     texto = body.decode("utf-8", errors="replace")
     if recortar and len(texto) > LIMITE_PANTALLA:
-        texto = texto[:LIMITE_PANTALLA] + f"\n\n[... recortado: {len(body)} bytes en total]"
+        texto = texto[:LIMITE_PANTALLA] + f"\n\n[... truncated: {len(body)} bytes in total]"
     return texto
 
 
@@ -57,10 +58,51 @@ def texto_peticion(fila, recortar=True) -> str:
     return f"{cabeza}\n\n{body_a_texto(fila['req_body'], recortar)}"
 
 
+def destino(url) -> str:
+    """El "Request to" de Burp: esquema, host y puerto, siempre con el puerto.
+    https://sitio.com/a?b=1 -> https://sitio.com:443"""
+    partes = urlsplit(url)
+    puerto = partes.port or (443 if partes.scheme == "https" else 80)
+    return f"{partes.scheme}://{partes.hostname}:{puerto}"
+
+
+def base_de(url) -> str:
+    """Esquema y host tal como están en la URL (sin agregar el puerto):
+    a esto se le pega la ruta de la primera línea al leer el formato Burp."""
+    partes = urlsplit(url)
+    return f"{partes.scheme}://{partes.netloc}"
+
+
+def texto_peticion_burp(fila, recortar=True) -> str:
+    """Como texto_peticion, pero con la primera línea como en Burp:
+    "GET /ruta?x=1 HTTP/1.1" (el destino se muestra aparte, con destino()).
+    Sin header Host, la petición vino por HTTP/2 (mitmproxy usa :authority)."""
+    partes = urlsplit(fila["url"])
+    ruta = partes.path or "/"
+    if partes.query:
+        ruta += "?" + partes.query
+    headers = headers_a_texto(fila["req_headers"])
+    con_host = any(n.lower() == "host" for n, _ in json.loads(fila["req_headers"] or "[]"))
+    version = "HTTP/1.1" if con_host else "HTTP/2"
+    cabeza = f"{fila['metodo']} {ruta} {version}\n{headers}"
+    return f"{cabeza}\n\n{body_a_texto(fila['req_body'], recortar)}"
+
+
+def burp_a_completo(texto_burp, base, texto_original, body_original) -> str:
+    """Pasa la caja de Intercept (formato Burp) al formato de URL completa que usan
+    el Repeater, el Fuzzer y el Comparer. Si el body no se tocó, va el original
+    entero (no el recortado ni el aviso de binario que se ve en pantalla)."""
+    metodo, url, headers, body = parsear(texto_burp, base)
+    if body == parsear(texto_original, base)[3]:
+        body = body_a_texto(body_original, recortar=False)
+    lineas = "\n".join(f"{n}: {v}" for n, v in headers)
+    return f"{metodo} {url}\n{lineas}\n\n{body}"
+
+
 def texto_respuesta(fila) -> str:
     """Arma el texto crudo de la respuesta guardada (o avisa si no llegó)."""
     if fila["status"] is None:
-        return "(todavía no llegó respuesta, o la conexión falló)"
+        return "(no response yet, or the connection failed)"
     cabeza = f"HTTP {fila['status']}\n{headers_a_texto(fila['resp_headers'])}"
     return f"{cabeza}\n\n{body_a_texto(fila['resp_body'])}"
 
@@ -118,8 +160,10 @@ def _comillas_bash(texto) -> str:
     return f"$'{texto}'"
 
 
-def parsear(texto: str):
+def parsear(texto: str, base=None):
     """Lee el texto crudo y devuelve (metodo, url, headers, body).
+    Con base (ej: "https://sitio.com"), la primera línea también puede venir como
+    en Burp: "GET /ruta HTTP/1.1", y la URL queda base + ruta.
     Lanza ValueError con un mensaje claro si el formato está mal."""
     texto = texto.replace("\r\n", "\n")
     cabeza, _, body = texto.partition("\n\n")
@@ -127,10 +171,16 @@ def parsear(texto: str):
 
     primera = lineas[0].split()
     if len(primera) < 2:
-        raise ValueError("La primera línea tiene que ser: MÉTODO URL  (ej: GET https://sitio.com/)")
+        if base:
+            raise ValueError("The first line must be: METHOD /path HTTP/1.1  (e.g. GET / HTTP/1.1)")
+        raise ValueError("The first line must be: METHOD URL  (e.g. GET https://site.com/)")
     metodo, url = primera[0].upper(), primera[1]
+    if base and url.startswith("/"):
+        url = base + url
     if not url.startswith(("http://", "https://")):
-        raise ValueError("La URL tiene que ser completa, empezando con http:// o https://")
+        if base:
+            raise ValueError("The path must start with / (or be a full URL starting with http:// or https://)")
+        raise ValueError("The URL must be complete, starting with http:// or https://")
     # Si alguien dejó " HTTP/1.1" al final de la línea, se ignora (primera[2])
 
     headers = []
@@ -146,12 +196,13 @@ def parsear(texto: str):
     return metodo, url, headers, body
 
 
-def armar_edicion(texto_editado: str, texto_original: str, body_original):
+def armar_edicion(texto_editado: str, texto_original: str, body_original, base=None):
     """Compara la caja de Intercept con la petición como llegó.
+    Con base, los textos vienen en formato Burp (ver parsear).
     Devuelve None si no cambió nada, o (metodo, url, headers, body_en_bytes).
     Lanza ValueError si el texto editado está mal escrito."""
-    nueva = parsear(texto_editado)
-    original = parsear(texto_original)
+    nueva = parsear(texto_editado, base)
+    original = parsear(texto_original, base)
     if nueva == original:
         return None
     metodo, url, headers, body = nueva
@@ -162,6 +213,38 @@ def armar_edicion(texto_editado: str, texto_original: str, body_original):
     else:
         contenido = body.encode("utf-8")
     return metodo, url, headers, contenido
+
+
+async def sondear(cliente, metodo, url, headers) -> dict:
+    """Envía una petición con un cliente httpx ya abierto y NO la guarda en la base.
+    La usa Discovery: prueba miles de rutas y solo guarda las que existen
+    (con guardar_resultado). Devuelve status, largo, milis, headers y content,
+    o un diccionario con 'error' si la conexión falló."""
+    headers = [(n, v) for n, v in headers if n.lower() not in HEADERS_IGNORADOS]
+    inicio = time.perf_counter()
+    try:
+        r = await cliente.request(metodo, url, headers=headers)
+    except httpx.HTTPError as error:
+        return {"error": f"{type(error).__name__}: {error}"}
+    return {
+        "status": r.status_code,
+        "largo": len(r.content),
+        "milis": int((time.perf_counter() - inicio) * 1000),
+        "headers": r.headers.multi_items(),
+        "content": r.content,
+        "location": r.headers.get("location", ""),
+    }
+
+
+def guardar_resultado(metodo, url, headers, status, resp_headers, content, origen) -> int:
+    """Guarda en la base una petición ya hecha junto con su respuesta. Devuelve el id."""
+    con = db.conectar()
+    try:
+        id_peticion = db.guardar_peticion(con, metodo, url, list(headers), None, origen)
+        db.guardar_respuesta(con, id_peticion, status, resp_headers, content)
+    finally:
+        con.close()
+    return id_peticion
 
 
 async def enviar(texto: str, origen: str, timeout=30.0) -> dict:

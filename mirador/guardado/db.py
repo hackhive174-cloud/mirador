@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS peticiones (
     status        INTEGER,         -- NULL mientras no llegue respuesta
     resp_headers  TEXT,            -- JSON
     resp_body     BLOB,
-    origen        TEXT NOT NULL DEFAULT 'proxy',  -- proxy, repeater o fuzzer
+    origen        TEXT NOT NULL DEFAULT 'proxy',  -- proxy, repeater, fuzzer o discovery
     marcada       INTEGER NOT NULL DEFAULT 0,     -- 1 si el usuario le puso estrella
     intercepto    TEXT NOT NULL DEFAULT '',       -- ver "Interceptar" más abajo
     modificada    INTEGER NOT NULL DEFAULT 0      -- 1 si Match & Replace la cambió
@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS peticiones (
 """
 
 # Reglas de Match & Replace. lugar: header, body o url. regex y activa: 0 o 1.
+# (orden y comentario se agregan en conectar(), para las bases viejas)
 ESQUEMA_REGLAS = """
 CREATE TABLE IF NOT EXISTS reglas (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,14 +64,14 @@ CREATE TABLE IF NOT EXISTS ajustes (
 """
 
 
-def _agregar_columna(con, nombre, definicion) -> None:
+def _agregar_columna(con, nombre, definicion, tabla="peticiones") -> None:
     """Las bases creadas con una versión anterior no tienen las columnas nuevas:
     se agregan solas, y las filas viejas toman el valor por defecto."""
-    columnas = [c["name"] for c in con.execute("PRAGMA table_info(peticiones)")]
+    columnas = [c["name"] for c in con.execute(f"PRAGMA table_info({tabla})")]
     if nombre in columnas:
         return
     try:
-        con.execute(f"ALTER TABLE peticiones ADD COLUMN {nombre} {definicion}")
+        con.execute(f"ALTER TABLE {tabla} ADD COLUMN {nombre} {definicion}")
     except sqlite3.OperationalError as error:
         # El motor y la interfaz arrancan juntos: quizás el otro ya la agregó
         if "duplicate column" not in str(error):
@@ -97,13 +98,17 @@ def conectar(ruta=RUTA_DB) -> sqlite3.Connection:
     # Notas y tags por petición (Fase 6). tags: texto libre separado por comas.
     _agregar_columna(con, "nota", "TEXT NOT NULL DEFAULT ''")
     _agregar_columna(con, "tags", "TEXT NOT NULL DEFAULT ''")
+    # Match & Replace como Burp: orden (botones Up/Down) y comentario por regla.
+    # Las reglas viejas tienen orden 0: se ordenan por id, como antes.
+    _agregar_columna(con, "orden", "INTEGER NOT NULL DEFAULT 0", tabla="reglas")
+    _agregar_columna(con, "comentario", "TEXT NOT NULL DEFAULT ''", tabla="reglas")
     con.commit()
     return con
 
 
 def guardar_peticion(con, metodo, url, headers, body, origen="proxy", intercepto="", modificada=False) -> int:
     """Guarda una petición nueva y devuelve su id.
-    origen dice de dónde salió: proxy, repeater o fuzzer.
+    origen dice de dónde salió: proxy, repeater, fuzzer o discovery.
     intercepto vale "frenada" si el motor la está reteniendo.
     modificada es True si Match & Replace la cambió."""
     cursor = con.execute(
@@ -201,22 +206,52 @@ def borrar_todo(con) -> bool:
 
 
 # ---------- Match & Replace ----------
+# Se aplican en el orden de la tabla (como Burp): los botones Up/Down lo cambian.
+ORDEN_REGLAS = "ORDER BY orden, id"
+
 
 def todas_las_reglas(con) -> list:
-    return con.execute("SELECT * FROM reglas ORDER BY id").fetchall()
+    return con.execute(f"SELECT * FROM reglas {ORDEN_REGLAS}").fetchall()
 
 
 def reglas_activas(con) -> list:
     """Las reglas prendidas. El motor las lee en cada petición, por eso
     activar o desactivar una rige enseguida, sin reiniciar nada."""
-    return con.execute("SELECT * FROM reglas WHERE activa = 1 ORDER BY id").fetchall()
+    return con.execute(f"SELECT * FROM reglas WHERE activa = 1 {ORDEN_REGLAS}").fetchall()
 
 
-def agregar_regla(con, lugar, buscar, reemplazar, regex) -> None:
-    con.execute(
-        "INSERT INTO reglas (lugar, buscar, reemplazar, regex) VALUES (?, ?, ?, ?)",
-        (lugar, buscar, reemplazar, int(regex)),
+def agregar_regla(con, lugar, buscar, reemplazar, regex, comentario="") -> int:
+    """Agrega una regla al final de la lista y devuelve su id."""
+    orden = con.execute("SELECT COALESCE(MAX(orden), 0) + 1 FROM reglas").fetchone()[0]
+    cursor = con.execute(
+        "INSERT INTO reglas (lugar, buscar, reemplazar, regex, comentario, orden) VALUES (?, ?, ?, ?, ?, ?)",
+        (lugar, buscar, reemplazar, int(regex), comentario, orden),
     )
+    con.commit()
+    return cursor.lastrowid
+
+
+def editar_regla(con, id_regla, lugar, buscar, reemplazar, regex, comentario="") -> None:
+    con.execute(
+        "UPDATE reglas SET lugar = ?, buscar = ?, reemplazar = ?, regex = ?, comentario = ? WHERE id = ?",
+        (lugar, buscar, reemplazar, int(regex), comentario, id_regla),
+    )
+    con.commit()
+
+
+def mover_regla(con, id_regla, paso) -> None:
+    """Sube (paso=-1) o baja (paso=1) una regla un lugar en la lista."""
+    ids = [r["id"] for r in con.execute(f"SELECT id FROM reglas {ORDEN_REGLAS}")]
+    if id_regla not in ids:
+        return
+    i = ids.index(id_regla)
+    j = i + paso
+    if not 0 <= j < len(ids):
+        return  # ya está primera (o última)
+    ids[i], ids[j] = ids[j], ids[i]
+    # Se renumeran todas: así las viejas (orden 0) también quedan en su lugar
+    con.executemany("UPDATE reglas SET orden = ? WHERE id = ?",
+                    [(n, id_) for n, id_ in enumerate(ids, start=1)])
     con.commit()
 
 
@@ -228,6 +263,7 @@ def alternar_regla(con, id_regla) -> None:
 def borrar_regla(con, id_regla) -> None:
     con.execute("DELETE FROM reglas WHERE id = ?", (id_regla,))
     con.commit()
+
 
 
 # ---------- Scope: incluir / excluir (Fase 3) ----------

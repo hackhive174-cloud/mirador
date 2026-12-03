@@ -49,7 +49,7 @@ class TestDecoder(unittest.TestCase):
         self.assertEqual(json.loads(payload)["name"], "John Doe")
         self.assertEqual(firma, "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c")
         self.assertIn("alg: HS256", decoder.info_jwt(JWT_EJEMPLO))
-        self.assertIn("emitido: 2018-01-", decoder.info_jwt(JWT_EJEMPLO))
+        self.assertIn("issued: 2018-01-", decoder.info_jwt(JWT_EJEMPLO))
 
     def test_jwt_firmar_con_clave_da_el_de_jwt_io(self):
         texto = decoder.decodificar("jwt", JWT_EJEMPLO)
@@ -80,7 +80,7 @@ class TestDecoder(unittest.TestCase):
 class TestComparer(unittest.TestCase):
     def test_iguales(self):
         filas, resumen = comparer.comparar("a\nb", "a\nb")
-        self.assertTrue(resumen.startswith("Son iguales."))
+        self.assertTrue(resumen.startswith("They are identical."))
         self.assertTrue(all(f[0] == "igual" for f in filas))
 
     def test_linea_cambiada_marca_caracteres(self):
@@ -89,7 +89,7 @@ class TestComparer(unittest.TestCase):
         self.assertIn('<mark class="menos">2</mark>', filas[0][2])
         self.assertIn('<mark class="mas">4</mark>', filas[0][4])
         self.assertEqual(filas[1][0], "igual")
-        self.assertIn("1 líneas distintas", resumen)
+        self.assertIn("1 different lines", resumen)
 
     def test_agregadas_y_borradas(self):
         filas, _ = comparer.comparar("a\nb\nc", "a\nc\nd")

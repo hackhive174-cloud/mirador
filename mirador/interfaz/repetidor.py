@@ -11,26 +11,26 @@ EJEMPLO = "GET https://example.com/\nUser-Agent: mirador\n\n"
 class Repetidor:
     def __init__(self):
         with ui.row().classes("w-full items-center"):
-            self.boton = ui.button("Enviar", on_click=self.enviar).props("color=orange")
-            self.info = ui.label("Editá la petición y apretá Enviar.")
+            self.boton = ui.button("Send", on_click=self.enviar).props("color=orange")
+            self.info = ui.label("Edit the request and click Send.")
 
         with ui.grid(columns=2).classes("w-full"):
-            self.caja_peticion = caja_texto("Petición (editable)", filas=28)
-            self.caja_respuesta = caja_texto("Respuesta", editable=False, filas=28)
+            self.caja_peticion = caja_texto("Request (editable)", filas=28)
+            self.caja_respuesta = caja_texto("Response", editable=False, filas=28)
         self.caja_peticion.value = EJEMPLO
 
     def cargar(self, texto):
         """Recibe una petición desde el Historial."""
         self.caja_peticion.value = texto
         self.caja_respuesta.value = ""
-        self.info.text = "Petición cargada. Editala y apretá Enviar."
+        self.info.text = "Request loaded. Edit it and click Send."
 
     async def enviar(self):
         # Aviso de seguridad: si la URL está fuera de scope, se pide confirmación
         if not await confirmar_fuera_scope(self.caja_peticion.value):
             return
         self.boton.disable()
-        self.info.text = "Enviando..."
+        self.info.text = "Sending..."
         try:
             resultado = await http_crudo.enviar(self.caja_peticion.value, "repeater")
         finally:

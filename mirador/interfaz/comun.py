@@ -34,11 +34,11 @@ async def confirmar_fuera_scope(texto_crudo):
     if not motivo:
         return True
     with ui.dialog() as dialogo, ui.card():
-        ui.label("⚠ Fuera de scope").classes("text-lg text-red-700")
+        ui.label("⚠ Out of scope").classes("text-lg text-red-700")
         ui.label(f"{url}")
         ui.label(motivo).classes("text-sm text-gray-600")
-        ui.label("¿Enviar igual?")
+        ui.label("Send anyway?")
         with ui.row().classes("w-full justify-end"):
-            ui.button("Cancelar", on_click=lambda: dialogo.submit(False)).props("flat")
-            ui.button("Enviar igual", on_click=lambda: dialogo.submit(True)).props("color=red")
+            ui.button("Cancel", on_click=lambda: dialogo.submit(False)).props("flat")
+            ui.button("Send anyway", on_click=lambda: dialogo.submit(True)).props("color=red")
     return await dialogo is True

@@ -29,9 +29,9 @@ def partir_plantilla(plantilla):
     Lanza ValueError si el número de marcas § es impar o es cero."""
     cuenta = plantilla.count(MARCA)
     if cuenta == 0:
-        raise ValueError(f"No hay ninguna posición. Marcá al menos una con {MARCA}valor{MARCA}.")
+        raise ValueError(f"There are no positions. Mark at least one with {MARCA}value{MARCA}.")
     if cuenta % 2 != 0:
-        raise ValueError(f"Las marcas {MARCA} tienen que venir de a pares. Hay {cuenta} (impar).")
+        raise ValueError(f"The {MARCA} marks must come in pairs. There are {cuenta} (odd).")
     partes = plantilla.split(MARCA)
     # partes = [trozo, valor, trozo, valor, ..., trozo]  (siempre impar)
     trozos = partes[0::2]
@@ -64,7 +64,7 @@ def preparar_listas(modo, originales, listas_texto, codificar):
     if modo in ("sniper", "battering"):
         valores = listas_texto[0]
         if not valores:
-            raise ValueError("Poné al menos un valor en la lista.")
+            raise ValueError("Add at least one payload to the list.")
         if modo == "sniper":
             # Cada valor en una posición por vez; las otras quedan con su original.
             combinaciones = []
@@ -75,31 +75,31 @@ def preparar_listas(modo, originales, listas_texto, codificar):
                     combinaciones.append((f"pos {pos + 1}", fila))
             total = n * len(valores)
         else:  # battering ram: el mismo valor en todas las posiciones
-            combinaciones = [("todas", [cod(v)] * n) for v in valores]
+            combinaciones = [("all", [cod(v)] * n) for v in valores]
             total = len(valores)
 
     elif modo == "pitchfork":
         if len(listas_texto) != n or any(not lista for lista in listas_texto):
-            raise ValueError(f"Pitchfork necesita una lista de valores por cada posición ({n}).")
+            raise ValueError(f"Pitchfork needs one payload list per position ({n}).")
         largo = min(len(lista) for lista in listas_texto)
-        combinaciones = [("en paralelo", [cod(listas_texto[p][i]) for p in range(n)]) for i in range(largo)]
+        combinaciones = [("parallel", [cod(listas_texto[p][i]) for p in range(n)]) for i in range(largo)]
         total = largo
 
     elif modo == "cluster":
         if len(listas_texto) != n or any(not lista for lista in listas_texto):
-            raise ValueError(f"Cluster bomb necesita una lista de valores por cada posición ({n}).")
+            raise ValueError(f"Cluster bomb needs one payload list per position ({n}).")
         total = 1
         for lista in listas_texto:
             total *= len(lista)
         if total > MAXIMO_ENVIOS:
-            raise ValueError(f"Serían {total} envíos (máx. {MAXIMO_ENVIOS}). Achicá las listas.")
-        combinaciones = [("combinación", [cod(v) for v in combo])
+            raise ValueError(f"That would be {total} requests (max. {MAXIMO_ENVIOS}). Make the lists smaller.")
+        combinaciones = [("combination", [cod(v) for v in combo])
                          for combo in itertools.product(*listas_texto)]
     else:
-        raise ValueError(f"Modo desconocido: {modo}")
+        raise ValueError(f"Unknown attack type: {modo}")
 
     if total > MAXIMO_ENVIOS:
-        raise ValueError(f"Serían {total} envíos (máx. {MAXIMO_ENVIOS}). Achicá las listas.")
+        raise ValueError(f"That would be {total} requests (max. {MAXIMO_ENVIOS}). Make the lists smaller.")
     return combinaciones, total
 
 

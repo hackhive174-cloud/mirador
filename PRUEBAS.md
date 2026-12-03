@@ -189,20 +189,20 @@ curl.exe -x http://127.0.0.1:8080 -X POST -H "Content-Type: application/x-www-fo
 - [ ] La tabla queda vacía y al lado dice `Scope vacío: escribí al menos un dominio`.
 
 **Prueba B: filtrar**
-- [ ] En el campo Scope escribí `example.com` y esperá medio segundo.
-- [ ] Quedan solo las peticiones de ese dominio y sus subdominios (ej: `mu.example.com`).
+- [ ] En el campo Scope escribí `mormon.garden` y esperá medio segundo.
+- [ ] Quedan solo las peticiones de ese dominio y sus subdominios (ej: `mu.mormon.garden`).
       No queda ninguna de Google.
 - [ ] El contador dice `N peticiones en scope (máx. 500)`.
 - [ ] Navegá por ese sitio en el Chrome de mirador: las peticiones nuevas aparecen solas.
-- [ ] Navegá por otro sitio (ej: `example.org`): esas **no** aparecen.
+- [ ] Navegá por otro sitio (ej: `wikipedia.org`): esas **no** aparecen.
 
 **Prueba C: que no se pierde nada**
-- [ ] Apagá **Solo scope**: vuelve toda la tabla, incluida la de `example.org`.
+- [ ] Apagá **Solo scope**: vuelve toda la tabla, incluida la de `wikipedia.org`.
 
 **Prueba D: varios dominios y formatos**
-- [ ] Escribí `example.com, example.org` y prendé **Solo scope**: se ven los dos.
-- [ ] Escribí `*.example.org`: se ven los de example.org.
-- [ ] Pegá `https://www.example.org/wiki/Hola`: solo se ven los de `www.example.org`.
+- [ ] Escribí `mormon.garden, wikipedia.org` y prendé **Solo scope**: se ven los dos.
+- [ ] Escribí `*.wikipedia.org`: se ven los de Wikipedia.
+- [ ] Pegá `https://es.wikipedia.org/wiki/Hola`: solo se ven los de `es.wikipedia.org`.
 
 **Prueba E: junto con lo demás**
 - [ ] Con **Solo scope** prendido, clickeá una fila: se pone azul y se ve el detalle.
@@ -1057,10 +1057,8 @@ Limpiar marcas, y los avisos de error. 12 tests nuevos de la combinatoria.
 5. **Exportar la revisión.** Botón **Exportar revisión** (arriba del Historial): **todas** o
    **solo ★**, a **JSON** o a **.txt legible**. Se baja como archivo.
 
-La ruta del asistente se detecta sola: la carpeta hermana `../bug-bounty-assistant` (calculada
-desde la carpeta del proyecto). Se puede cambiar con la variable de entorno
-`MIRADOR_RUTA_ASISTENTE`, o guardando otra en los ajustes (clave `ruta_asistente`, que tiene
-prioridad), por ejemplo con un comando de SQLite.
+La ruta del asistente se detecta sola (`hackhive/bug-bounty-assistant`); se puede cambiar
+guardando otra en los ajustes (clave `ruta_asistente`), por ejemplo con un comando de SQLite.
 
 **Antes de probar:** cerrá `mirador-interfaz`, abrí `mirador.bat`, prendé el objetivo HTTP
 (`... -m objetivo`) y tené algo de tráfico en el Historial.
@@ -1091,7 +1089,7 @@ prioridad), por ejemplo con un comando de SQLite.
 - [ ] O pegá en el cuadro:
   ```
   *.ejemplo.com
-  api.example.net
+  api.pago.com
   !admin.ejemplo.com
   - /static
   ```
@@ -1118,7 +1116,7 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
 - **F6-1. La exportación al asistente escribe en otra carpeta** (`bug-bounty-assistant`), fuera de
   mirador. Si no existe, el botón lo avisa. La ruta se cambia guardando `ruta_asistente` en ajustes.
 - **F6-2. El scope.json del asistente puede tener patrones que mirador no soporta** (comodín de
-  TLD `example.com.*`): se saltean al importar. Revisalos a mano.
+  TLD `mercadolibre.com.*`): se saltean al importar. Revisalos a mano.
 - **F6-3. El aviso fuera de scope mira solo la URL** (host, puerto, ruta), no el método ni el body.
   Y solo avisa; no bloquea (podés **Enviar igual**).
 - **F6-4. El aviso no aparece si no hay reglas de incluir** (scope sin configurar): es a propósito,
@@ -1131,6 +1129,86 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
   limpio, borrá las reglas viejas primero.
 - **F6-8. No valido la firma de un token ni toco credenciales** al exportar: la evidencia lleva la
   petición tal cual, con sus cookies. Cuidado al compartirla (igual que "Copiar como curl", Duda 10).
+
+---
+
+## Fase 7 — Discovery (buscar rutas estilo feroxbuster)
+
+**Qué cambió** (solo interfaz; la lógica está en `mirador/interfaz/descubrir.py`)
+- Pestaña nueva **Discovery** (después de Fuzzer): prueba `URL base + palabra` por cada palabra
+  de una wordlist, como feroxbuster.
+- **Wordlist** (selector): `common.txt` de SecLists viene incluida (`mirador/listas/`, ~4750
+  palabras) y es la de por defecto. En el mismo selector hay 15 listas más de
+  [SecLists/Discovery/Web-Content](https://github.com/danielmiessler/SecLists/tree/master/Discovery/Web-Content)
+  (quickhits, raft, DirBuster, API, GraphQL...): se **bajan de GitHub la primera vez** que las
+  elegís y quedan en `datos/listas/` (no van a git). **Otra de SecLists**: escribís el nombre de
+  cualquier archivo de esa carpeta (ej. `raft-large-words.txt`, `api/objects.txt`) y **Bajar**.
+  **Propia**: pegá palabras o cargá un `.txt`.
+- **Status que cuentan como hallazgo:** por defecto `200,204,301,302,307,308,401,403,405`
+  (acepta rangos, ej. `301-308`).
+- **Recursión:** si un hallazgo es un directorio (ej. `/panel` redirige a `/panel/`), vuelve a
+  probar toda la lista adentro, hasta los niveles elegidos (0 = no). No entra a directorios
+  **fuera de scope** (si hay reglas de incluir).
+- **En paralelo** (10 por defecto) y **Máx. por segundo** (0 = sin límite). Ojo con los límites
+  del programa de bug bounty.
+- **Solo se guardan los hallazgos**, con origen `discovery`: aparecen en el **Historial** y el
+  **Sitemap** (los 404 no).
+- **Vista previa:** click en una fila → abajo de la tabla se ve la respuesta. HTML: dibujado en un
+  recuadro aislado (sin JavaScript) + pestaña **Código**. JSON: formateado y con colores. Imágenes:
+  se ven. Otro: como texto. Abajo, **Headers de la respuesta**. Botón **Ver en Historial**.
+- Botón nuevo en el detalle del Historial: **Descubrir desde acá** (usa esa URL como base).
+- Aviso de fuera de scope al iniciar, como en Repeater/Fuzzer.
+- El objetivo tiene una ruta nueva para probar: `/panel/` (con `/panel/config` adentro), sin
+  enlaces desde ninguna página.
+
+**Antes de probar:** cerrá `mirador-interfaz`, abrí `mirador.bat`, y prendé el objetivo HTTP:
+```powershell
+.\.venv-objetivo\Scripts\python.exe -m objetivo
+```
+(Discovery envía **directo**, no por el proxy.)
+
+**Prueba A: tests automáticos**
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_descubrir -v
+.\.venv-objetivo\Scripts\python.exe -m unittest objetivo.test_objetivo
+```
+- [ ] `Ran 26 tests` y `OK`; el objetivo `Ran 10 tests` y `OK`.
+
+**Prueba B: encontrar rutas escondidas (el ✅ de la fase)**
+- [ ] En **Discovery**, URL base `http://127.0.0.1:5000`, wordlist `common.txt`, Recursión `2`.
+- [ ] **Iniciar**. El progreso cuenta `n/total`; el total crece cuando encuentra un directorio.
+- [ ] Al terminar aparecen, entre otros: `/cookies`, `/headers`, `/login`, `/panel` (308, Tipo
+  `dir`) y `/panel/config` (200, Nivel 1). Yo lo corrí y tardó ~75 s (el objetivo de Flask es lento).
+- [ ] En **Historial** están esas filas con origen `discovery` y **no** hay 404 de Discovery.
+- [ ] En **Sitemap** aparece `127.0.0.1:5000` → `panel` → `config`.
+- [ ] Click en `/login`: abajo se ve dibujado el formulario de login; en **Código**, su HTML.
+- [ ] Click en `/panel` (308): se ve la página "Redirecting..." de Flask, y en **Headers de la
+  respuesta** el `Location: /panel/`.
+- [ ] Click en `/panel/config`: se ve el JSON formateado (`"debug": true`).
+- [ ] **Ver en Historial** abre esa petición en el Historial.
+
+**Prueba C: Detener, sin recursión y wordlist propia**
+- [ ] Con `common.txt`, **Iniciar** y enseguida **Detener**: corta y dice `detenido`.
+- [ ] Recursión `0`: aparece `/panel` pero **no** `/panel/config`.
+- [ ] **Propia**: pegá `panel`, `nada`, `login` → 2 hallazgos (o 3 con `/panel/config` si hay recursión).
+
+**Prueba C2: listas de SecLists** (necesita internet)
+- [ ] En **Wordlist** elegí `quickhits.txt`: abajo dice `bajando...` y después
+  `2571 palabras (guardada en datos/listas/quickhits.txt)`.
+- [ ] Volvé a `common.txt` y otra vez a `quickhits.txt`: ya no baja nada (sale al toque).
+- [ ] **Otra de SecLists** → escribí `api/objects.txt` → **Bajar**: muestra la cantidad de palabras.
+- [ ] Escribí `no-existe.txt` → **Bajar**: aviso rojo `no existe en SecLists`.
+
+**Prueba D: scope**
+- [ ] En **Scope** dejá solo una regla de incluir `ejemplo.com`. En Discovery, **Iniciar** contra el
+  objetivo → sale el aviso **⚠ Fuera de scope**; **Cancelar** no envía nada.
+
+**Dudas de la Fase 7**
+- **F7-1.** Sin auto-filtro de falsos 404: si un sitio responde 200 a **cualquier** ruta, todo
+  sale como hallazgo. Por ahora, sacá el 200 de los códigos o mirá la columna Largo. (Queda para
+  una versión siguiente, junto con las extensiones tipo `-x php,bak`.)
+- **F7-2.** Las peticiones de Discovery salen con los headers que pongas en "Headers extra" y nada
+  más (no copian cookies del navegador). Para rutas con login, pegá la `Cookie:` ahí.
 
 ---
 
@@ -1153,16 +1231,18 @@ Cada fase tiene su sección arriba con los pasos exactos. En orden:
   battering ram, pitchfork, cluster bomb) + límite de velocidad. (Sección "Fase 5".)
 - **Fase 6 — Mejorado:** notas/tags, importar scope de HackerOne, aviso fuera de scope en
   Repeater/Fuzzer, exportar al asistente y exportar la revisión (JSON/.txt). (Sección "Fase 6".)
+- **Fase 7 — Discovery:** buscar rutas con `common.txt` (o una lista propia), con recursión en
+  directorios; los hallazgos van al Historial y al Sitemap. (Sección "Fase 7".)
 
 **Tests automáticos de todo** (3 entornos):
 ```powershell
 .\.venv-motor\Scripts\python.exe -m unittest tests.test_reglas tests.test_edicion_motor
-.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_edicion_interfaz tests.test_scope tests.test_decoder_comparer tests.test_intruder tests.test_integracion
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_edicion_interfaz tests.test_scope tests.test_decoder_comparer tests.test_intruder tests.test_integracion tests.test_descubrir
 .\.venv-objetivo\Scripts\python.exe -m unittest objetivo.test_objetivo
 ```
-Hoy: 26 (motor) + 64 (interfaz) + 9 (objetivo) = **99 tests en verde**.
+Hoy: 26 (motor) + 90 (interfaz) + 10 (objetivo) = **126 tests en verde**.
 
-**Pestañas al terminar las 6 fases:** Historial · Intercept · Repeater · Fuzzer · Reglas · Scope ·
+**Pestañas al terminar las 7 fases:** Historial · Intercept · Repeater · Fuzzer · Discovery · Reglas · Scope ·
 Sitemap · Decoder · Comparer.
 
 ---

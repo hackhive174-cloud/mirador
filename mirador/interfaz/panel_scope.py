@@ -7,12 +7,12 @@ from mirador.guardado import db
 from mirador.interfaz import integracion, scope
 from mirador.interfaz.comun import caja_texto
 
-TIPOS = {"incluir": "Incluir", "excluir": "Excluir"}
+TIPOS = {"incluir": "Include", "excluir": "Exclude"}
 
 COLUMNAS = [
-    {"name": "activa", "label": "Activa", "field": "activa", "align": "left"},
-    {"name": "tipo", "label": "Tipo", "field": "tipo", "align": "left"},
-    {"name": "patron", "label": "Patrón", "field": "patron", "align": "left", "classes": "font-mono"},
+    {"name": "activa", "label": "Enabled", "field": "activa", "align": "left"},
+    {"name": "tipo", "label": "Type", "field": "tipo", "align": "left"},
+    {"name": "patron", "label": "Pattern", "field": "patron", "align": "left", "classes": "font-mono"},
     {"name": "aviso", "label": "", "field": "aviso", "align": "left", "classes": "text-red"},
     {"name": "borrar", "label": "", "field": "borrar"},
 ]
@@ -32,9 +32,9 @@ CELDA_BORRAR = """
 """
 
 AYUDA = (
-    "ejemplo.com = solo ese host  ·  *.ejemplo.com = con subdominios  ·  "
-    "api.ejemplo.com/v2 = solo esas rutas  ·  /static = esa ruta en cualquier host. "
-    "Excluir siempre gana."
+    "example.com = that host only  ·  *.example.com = with subdomains  ·  "
+    "api.example.com/v2 = only those paths  ·  /static = that path on any host. "
+    "Exclude always wins."
 )
 
 
@@ -50,14 +50,14 @@ class PanelScope:
             ui.label(aviso).classes("text-sm text-blue-800")
 
         with ui.row().classes("w-full items-center"):
-            self.tipo = ui.select(TIPOS, value="incluir", label="Tipo").classes("w-32")
-            self.patron = ui.input("Patrón (ej: *.ejemplo.com o /static)").classes("w-96")
+            self.tipo = ui.select(TIPOS, value="incluir", label="Type").classes("w-32")
+            self.patron = ui.input("Pattern (e.g. *.example.com or /static)").classes("w-96")
             self.patron.on("keydown.enter", self.agregar)
-            ui.button("Agregar", on_click=self.agregar).props("color=orange")
+            ui.button("Add", on_click=self.agregar).props("color=orange")
 
         self.tabla = ui.table(
             columns=COLUMNAS, rows=[], row_key="id", pagination=0,
-        ).classes("w-full").props("dense flat bordered no-data-label='Todavía no hay reglas de scope'")
+        ).classes("w-full").props("dense flat bordered no-data-label='No scope rules yet'")
         self.tabla.add_slot("body-cell-activa", CELDA_ACTIVA)
         self.tabla.add_slot("body-cell-borrar", CELDA_BORRAR)
         self.tabla.on("alternar", lambda e: self.alternar(e.args))
@@ -65,7 +65,7 @@ class PanelScope:
 
         # Importar scope de un programa de HackerOne (Fase 6)
         ui.separator()
-        with ui.expansion("Importar scope de HackerOne", icon="download").classes("w-full"):
+        with ui.expansion("Import HackerOne scope", icon="download").classes("w-full"):
             con = db.conectar()
             try:
                 base = integracion.ruta_asistente(con)
@@ -74,19 +74,19 @@ class PanelScope:
             programas = integracion.programas(base) if base.is_dir() else []
             with ui.row().classes("w-full items-center"):
                 if programas:
-                    self.programa = ui.select(programas, label="Programa del asistente", with_input=True).classes("w-64")
-                    ui.button("Importar del asistente", on_click=lambda: self.importar_programa(base)).props("flat")
+                    self.programa = ui.select(programas, label="Assistant program", with_input=True).classes("w-64")
+                    ui.button("Import from assistant", on_click=lambda: self.importar_programa(base)).props("flat")
                 else:
-                    ui.label(f"No encontré programas del asistente en {base}").classes("text-sm text-gray-600")
+                    ui.label(f"No assistant programs found in {base}").classes("text-sm text-gray-600")
                     self.programa = None
-            ui.label("O pegá una lista (una entrada por línea; '!' o '-' al principio = excluir):").classes("text-sm text-gray-500")
-            self.lista = caja_texto("Scope pegado", filas=5)
-            ui.button("Importar lista", on_click=self.importar_lista).props("flat")
+            ui.label("Or paste a list (one entry per line; '!' or '-' at the start = exclude):").classes("text-sm text-gray-500")
+            self.lista = caja_texto("Pasted scope", filas=5)
+            ui.button("Import list", on_click=self.importar_lista).props("flat")
 
         # Probador: escribís una URL y te dice si está en scope y por qué
         ui.separator()
         with ui.row().classes("w-full items-center"):
-            self.prueba = ui.input("Probar una URL (ej: https://api.ejemplo.com/static/x.js)").classes("w-[36rem]")
+            self.prueba = ui.input("Test a URL (e.g. https://api.example.com/static/x.js)").classes("w-[36rem]")
             self.prueba.props("debounce=300")
             self.prueba.on_value_change(self.probar)
             self.resultado = ui.label("")
@@ -106,7 +106,7 @@ class PanelScope:
                 "tipo": TIPOS.get(r["tipo"], r["tipo"]),
                 "patron": r["patron"],
                 # Por si alguien la guardó a mano mal escrita: no se usa
-                "aviso": "" if scope.parsear_patron(r["patron"]) else "no se entiende: se ignora",
+                "aviso": "" if scope.parsear_patron(r["patron"]) else "not understood: ignored",
             }
             for r in reglas
         ]
@@ -116,7 +116,7 @@ class PanelScope:
     def agregar(self):
         texto = (self.patron.value or "").strip()
         if not scope.parsear_patron(texto):
-            ui.notify("No entiendo ese patrón. Ejemplos: ejemplo.com, *.ejemplo.com, /static", type="warning")
+            ui.notify("I don't understand that pattern. Examples: example.com, *.example.com, /static", type="warning")
             return
         con = db.conectar()
         try:
@@ -149,26 +149,26 @@ class PanelScope:
         finally:
             con.close()
         if n_inc or n_exc:
-            ui.notify(f"Importadas {n_inc} reglas de incluir y {n_exc} de excluir", type="positive")
+            ui.notify(f"Imported {n_inc} include rules and {n_exc} exclude rules", type="positive")
         else:
-            ui.notify("No había nada nuevo para importar (o no se entendió)", type="warning")
+            ui.notify("Nothing new to import (or it was not understood)", type="warning")
         self.mostrar()
 
     def importar_programa(self, base):
         if not self.programa or not self.programa.value:
-            ui.notify("Elegí un programa", type="warning")
+            ui.notify("Pick a program", type="warning")
             return
         try:
             incluir, excluir = integracion.leer_scope_programa(base, self.programa.value)
         except (OSError, ValueError) as error:
-            ui.notify(f"No pude leer el scope: {error}", type="negative")
+            ui.notify(f"Could not read the scope: {error}", type="negative")
             return
         self._importar(incluir, excluir)
 
     def importar_lista(self):
         incluir, excluir = integracion.patrones_desde_lista(self.lista.value or "")
         if not incluir and not excluir:
-            ui.notify("No encontré patrones válidos en la lista", type="warning")
+            ui.notify("No valid patterns found in the list", type="warning")
             return
         self._importar(incluir, excluir)
         self.lista.value = ""
@@ -179,5 +179,5 @@ class PanelScope:
             self.resultado.text = ""
             return
         dentro, motivo = scope.explicar(url, scope.cargar())
-        self.resultado.text = f"{'EN scope' if dentro else 'FUERA de scope'}: {motivo}"
+        self.resultado.text = f"{'IN scope' if dentro else 'OUT of scope'}: {motivo}"
         self.resultado.classes(replace="text-green-700" if dentro else "text-red-700")

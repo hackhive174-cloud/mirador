@@ -14,10 +14,21 @@ def reemplazar(texto, regla, ignorar_mayusculas=False):
     return re.sub(re.escape(regla["buscar"]), lambda _: regla["reemplazar"], texto, flags=opciones)
 
 
+def _agregar_header(pedido, linea):
+    """Como Burp: una regla de header con Match vacío agrega el header de Replace."""
+    nombre, separador, valor = linea.partition(":")
+    if not separador or not nombre.strip():
+        raise ValueError(f"para agregar un header, Replace va como 'Nombre: valor': {linea!r}")
+    pedido.headers.add(nombre.strip(), valor.strip())
+    return True
+
+
 def _en_headers(pedido, regla):
     """La regla mira cada header como la línea 'Nombre: valor'.
     Ignora mayúsculas: por HTTP/2 los navegadores mandan los nombres en minúscula.
-    Si la línea queda vacía, el header se elimina."""
+    Si la línea queda vacía, el header se elimina. Con Match vacío, lo agrega."""
+    if not regla["buscar"]:
+        return _agregar_header(pedido, regla["reemplazar"])
     nuevos = []
     cambio = False
     for nombre, valor in pedido.headers.items(multi=True):
@@ -45,6 +56,8 @@ def _en_headers(pedido, regla):
 
 
 def _en_body(pedido, regla):
+    if not regla["buscar"]:
+        return False  # buscar "nada" pondría el texto entre cada letra
     try:
         contenido = pedido.content
     except ValueError:  # comprimido de una forma que no se puede leer
@@ -61,6 +74,8 @@ def _en_body(pedido, regla):
 
 
 def _en_url(pedido, regla):
+    if not regla["buscar"]:
+        return False
     nueva = reemplazar(pedido.pretty_url, regla)
     if nueva == pedido.pretty_url:
         return False

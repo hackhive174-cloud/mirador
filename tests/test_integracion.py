@@ -23,17 +23,17 @@ def fila(id=1, metodo="GET", url="https://api.ejemplo.com/v1/x?a=1", status=200,
 class TestImportarScope(unittest.TestCase):
     def test_desde_scope_json(self):
         datos = {
-            "in_scope": ["*.ejemplo.com", "api.example.net", "example.com.*", "foo.*.com"],
+            "in_scope": ["*.ejemplo.com", "api.pago.com", "mercadolibre.com.*", "foo.*.com"],
             "out_of_scope": ["admin.ejemplo.com", "/static"],
         }
         incluir, excluir = integracion.patrones_desde_scope_json(datos)
-        self.assertEqual(incluir, ["*.ejemplo.com", "api.example.net"])  # se saltan los comodines raros
+        self.assertEqual(incluir, ["*.ejemplo.com", "api.pago.com"])  # se saltan los comodines raros
         self.assertEqual(excluir, ["admin.ejemplo.com", "/static"])
 
     def test_desde_lista(self):
-        texto = "*.ejemplo.com\n# comentario\n  \napi.example.net\n!admin.ejemplo.com\n- /static\na.*.com"
+        texto = "*.ejemplo.com\n# comentario\n  \napi.pago.com\n!admin.ejemplo.com\n- /static\na.*.com"
         incluir, excluir = integracion.patrones_desde_lista(texto)
-        self.assertEqual(incluir, ["*.ejemplo.com", "api.example.net"])
+        self.assertEqual(incluir, ["*.ejemplo.com", "api.pago.com"])
         self.assertEqual(excluir, ["admin.ejemplo.com", "/static"])
 
     def test_importar_a_la_base_sin_duplicar(self):
@@ -87,11 +87,11 @@ class TestArchivosAsistente(unittest.TestCase):
 class TestEvidenciaYRevision(unittest.TestCase):
     def test_evidencia_texto(self):
         texto = integracion.evidencia_texto(fila(tags="idor, auth", nota="revisar"), "miprog")
-        self.assertIn("Programa: miprog", texto)
+        self.assertIn("Program: miprog", texto)
         self.assertIn("Tags: idor, auth", texto)
-        self.assertIn("Nota: revisar", texto)
-        self.assertIn("===== PETICIÓN =====", texto)
-        self.assertIn("===== RESPUESTA =====", texto)
+        self.assertIn("Note: revisar", texto)
+        self.assertIn("===== REQUEST =====", texto)
+        self.assertIn("===== RESPONSE =====", texto)
 
     def test_revision_json(self):
         datos = json.loads(integracion.revision_json([fila(id=1, marcada=1), fila(id=2)], solo_marcadas=False))
@@ -100,10 +100,10 @@ class TestEvidenciaYRevision(unittest.TestCase):
 
     def test_revision_texto(self):
         txt = integracion.revision_texto([fila(id=5, marcada=1, tags="xss", nota="ojo")], solo_marcadas=True).decode("utf-8")
-        self.assertIn("solo marcadas", txt)
+        self.assertIn("starred only", txt)
         self.assertIn("★ #5", txt)
         self.assertIn("tags: xss", txt)
-        self.assertIn("nota: ojo", txt)
+        self.assertIn("note: ojo", txt)
 
     def test_leer_tags(self):
         self.assertEqual(integracion.leer_tags("xss, idor ,,  auth \n sqli"), ["xss", "idor", "auth", "sqli"])

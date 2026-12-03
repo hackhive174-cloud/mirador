@@ -14,7 +14,9 @@ UI to inspect, intercept, modify, replay and fuzz that traffic.
 
 ## Features
 
-All of these live in tabs of the web UI (`http://127.0.0.1:8081`):
+All of these live in the web UI (`http://127.0.0.1:8081`), laid out in Burp-style nested
+tabs (**Target**, **Proxy**, **Repeater**, **Fuzzer**, **Decoder**, **Comparer**,
+**Discovery**), with English, Burp-like labels:
 
 - **History** – live table of every captured request/response, with text filter, ★ marking, per-request **tags and notes**, "only marked" and "only in scope"
   filters, delete one row or clear everything. The detail view shows the full raw request and
@@ -26,13 +28,18 @@ All of these live in tabs of the web UI (`http://127.0.0.1:8081`):
 - **Export review** – download all requests, or only the ★ ones, as JSON or readable `.txt`.
 - **Intercept** – toggle interception on/off; held requests queue up (with a counter badge
   visible from any tab) and you can **edit** method, URL, headers and body before forwarding
-  or dropping them.
+  or dropping them, either in the raw text (Pretty/Raw views) or from the **Inspector**:
+  click a cookie, query/body parameter or header and change it in a small dialog (values are
+  decoded for editing and re-encoded on apply), like Burp.
 - **Repeater** – edit a raw HTTP request and resend it (via `httpx`), viewing the response.
 - **Fuzzer** – Intruder-style fuzzing with one or more `§payload§` positions and the four
   attack modes: **Sniper**, **Battering ram**, **Pitchfork** and **Cluster bomb**
   (capped at 10,000 requests).
-- **Rules (Match & Replace)** – rules applied by the proxy to outgoing requests, on headers,
-  body or URL, with plain text or regex, each one toggleable.
+- **Match and replace** (under **Proxy ▸ Options**) – rules applied by the proxy to outgoing
+  requests, on headers, body or URL, with plain text or regex. A Burp-style panel with
+  **Add / Edit / Remove / Up / Down**, a per-rule comment and top-to-bottom ordering; each rule
+  is toggleable. An empty *Match* on a header **adds** a new header, and an empty *Replace*
+  **removes** the matched header (e.g. always set `Cookie: session=…`, or drop `If-None-Match`).
 - **Scope** – include/exclude rules, Burp-style (exclude always wins): exact host or `*.`
   wildcard, optional scheme/port and path prefix, or a path alone (e.g. `/static`).
   Rules can be imported from a pasted list (`!` or `-` prefix = exclude) or from a
@@ -42,6 +49,10 @@ All of these live in tabs of the web UI (`http://127.0.0.1:8081`):
 - **Decoder** – encode/decode Base64, URL, Hex and JWT (decode, and sign with HS256/384/512),
   chainable.
 - **Comparer** – line and character-level diff of two requests or responses.
+- **Discovery** – content discovery à la feroxbuster: try a wordlist of paths against a base
+  URL, with recursion, a requests-per-second cap and a live **response preview** (rendered HTML
+  / formatted JSON). Bundled with SecLists' `common.txt`; other SecLists wordlists download on
+  first use. Findings can be opened in History, starred, tagged and sent to Repeater.
 
 Also included:
 
@@ -51,6 +62,8 @@ Also included:
   touching anyone else's system.
 - **`mirador.bat`** – one-click launcher for Windows (engine + UI + a dedicated Chrome profile
   using the proxy).
+- **`mirador-dev.bat` / `dev.py`** – development mode: the UI restarts itself whenever you save
+  a `.py` under `mirador/`, so you don't have to stop and start it by hand.
 
 ## Architecture
 
@@ -90,6 +103,7 @@ mirador/
 ├── requirements-motor.txt
 ├── requirements-interfaz.txt
 ├── mirador.bat            # Windows launcher
+├── mirador-dev.bat / dev.py  # development mode (UI auto-reload on save)
 ├── PRUEBAS.md             # detailed manual test guide (Spanish)
 └── SPEC.md                # original spec (Spanish)
 ```
@@ -128,6 +142,7 @@ browser using the proxy, open <http://mitm.it> and follow the instructions.
 
 **One click:** double-click `mirador.bat`. It starts the engine and the UI in two console
 windows, opens the UI, and launches Chrome with a separate profile that uses the proxy.
+(For development, `mirador-dev.bat` does the same but auto-reloads the UI on save.)
 
 **Manually**, in two terminals:
 
@@ -156,8 +171,9 @@ The UI listens only on `127.0.0.1`, since the database holds sensitive traffic.
 Each test module runs in the environment it depends on:
 
 ```powershell
-# UI logic (scope, sitemap, decoder/comparer, intruder modes, integration, intercept edits)
-.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_scope tests.test_decoder_comparer tests.test_intruder tests.test_integracion tests.test_edicion_interfaz -v
+# UI logic (scope, sitemap, decoder/comparer, intruder modes, integration, intercept edits,
+#           Inspector editing, Match & Replace panel, Discovery, pretty view)
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_scope tests.test_decoder_comparer tests.test_intruder tests.test_integracion tests.test_edicion_interfaz tests.test_inspector tests.test_panel_reglas tests.test_descubrir tests.test_pretty tests.test_revisar -v
 
 # Engine (Match & Replace rules, applying intercept edits)
 .\.venv-motor\Scripts\python.exe -m unittest tests.test_reglas tests.test_edicion_motor -v

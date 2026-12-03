@@ -69,6 +69,14 @@ class TestObjetivo(unittest.TestCase):
         self.assertEqual(r.status_code, 302)
         self.assertIn("sesion=;", r.headers.get("Set-Cookie", ""))
 
+    def test_panel_es_un_directorio(self):
+        # Para Discovery: sin la barra redirige a la ruta con barra, y adentro hay config
+        r = self.cliente.get("/panel")
+        self.assertEqual(r.status_code, 308)
+        self.assertTrue(r.headers["Location"].endswith("/panel/"))
+        self.assertEqual(self.cliente.get("/panel/").status_code, 200)
+        self.assertEqual(self.cliente.get("/panel/config").get_json()["debug"], True)
+
 
 if __name__ == "__main__":
     unittest.main()

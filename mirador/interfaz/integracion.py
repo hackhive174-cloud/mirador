@@ -5,21 +5,16 @@
 # La parte que arma textos/datos es pura (se testea sola); la que toca disco está aparte.
 
 import json
-import os
 import re
 from datetime import datetime
 from pathlib import Path
 
 from mirador.interfaz import http_crudo, scope
 
-# Dónde suele estar el asistente: la carpeta hermana del proyecto
-# (../bug-bounty-assistant, calculada desde este archivo). Se puede cambiar con la
-# variable de entorno MIRADOR_RUTA_ASISTENTE, o guardando otra ruta en los ajustes
-# (clave CLAVE_ASISTENTE), que tiene prioridad sobre las dos anteriores.
-_RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
+# Dónde suele estar el asistente (proyecto propio del usuario). Se puede cambiar
+# guardando otra ruta en los ajustes (clave CLAVE_ASISTENTE).
 RUTA_ASISTENTE_DEFECTO = Path(
-    os.environ.get("MIRADOR_RUTA_ASISTENTE")
-    or _RAIZ_PROYECTO.parent / "bug-bounty-assistant"
+    r"C:\Users\rodri\OneDrive\Desktop\RodrigoAreaDeTrabajo\hackhive\bug-bounty-assistant"
 )
 CLAVE_ASISTENTE = "ruta_asistente"
 
@@ -33,7 +28,7 @@ def patrones_desde_scope_json(datos: dict):
         salida = []
         for entrada in lista or []:
             patron = str(entrada).strip()
-            # mirador no soporta comodín al final del TLD (ej: 'example.com.*')
+            # mirador no soporta comodín al final del TLD (ej: 'mercadolibre.com.*')
             if not patron or patron.endswith(".*"):
                 continue
             if scope.parsear_patron(patron):
@@ -85,18 +80,18 @@ def evidencia_texto(fila, programa="", nota="") -> str:
     """Versión legible (.txt) de la evidencia de una petición."""
     d = evidencia_dict(fila, programa, nota)
     cabeza = [
-        f"# Evidencia mirador — petición #{d['id_mirador']}",
-        f"Programa: {d['programa'] or '(sin especificar)'}",
-        f"Fecha de captura: {d['fecha']}   ·   Origen: {d['origen']}",
+        f"# mirador evidence — request #{d['id_mirador']}",
+        f"Program: {d['programa'] or '(not specified)'}",
+        f"Captured: {d['fecha']}   ·   Source: {d['origen']}",
         f"URL: {d['metodo']} {d['url']}   ·   Status: {d['status']}",
     ]
     if d["tags"]:
         cabeza.append(f"Tags: {', '.join(d['tags'])}")
     if d["nota"]:
-        cabeza.append(f"Nota: {d['nota']}")
+        cabeza.append(f"Note: {d['nota']}")
     return "\n".join(cabeza) + (
-        "\n\n===== PETICIÓN =====\n" + d["peticion_cruda"]
-        + "\n\n===== RESPUESTA =====\n" + d["respuesta_cruda"] + "\n"
+        "\n\n===== REQUEST =====\n" + d["peticion_cruda"]
+        + "\n\n===== RESPONSE =====\n" + d["respuesta_cruda"] + "\n"
     )
 
 
@@ -114,15 +109,15 @@ def revision_json(filas, solo_marcadas=False) -> bytes:
 
 
 def revision_texto(filas, solo_marcadas=False) -> bytes:
-    titulo = "Revisión mirador" + (" (solo marcadas ★)" if solo_marcadas else "")
-    partes = [f"{titulo} — {len(filas)} peticiones — {datetime.now():%Y-%m-%d %H:%M}", "=" * 70]
+    titulo = "mirador review" + (" (starred only ★)" if solo_marcadas else "")
+    partes = [f"{titulo} — {len(filas)} requests — {datetime.now():%Y-%m-%d %H:%M}", "=" * 70]
     for f in filas:
         estrella = "★ " if f["marcada"] else ""
         partes.append(f"\n{estrella}#{f['id']}  {f['metodo']} {f['url']}  [status {f['status']}]")
         if _tags(f):
             partes.append(f"  tags: {', '.join(_tags(f))}")
         if f["nota"]:
-            partes.append(f"  nota: {f['nota']}")
+            partes.append(f"  note: {f['nota']}")
     return ("\n".join(partes) + "\n").encode("utf-8")
 
 

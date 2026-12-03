@@ -19,11 +19,4 @@ perfil-*/
 .nicegui/
 # Certificado autofirmado que genera el servidor objetivo para HTTPS
 objetivo/certs/
-# Cualquier certificado o clave privada (por si se generan fuera de objetivo/certs/)
-*.pem
-*.key
-*.crt
-*.p12
-*.pfx
-# Variables de entorno locales
-.env
+NOTAS-TUTORIAL.md

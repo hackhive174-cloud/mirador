@@ -1,0 +1,9 @@
+# Wordlists incluidas
+
+- `common.txt`: copiada sin cambios de SecLists
+  (https://github.com/danielmiessler/SecLists, `Discovery/Web-Content/common.txt`),
+  bajada el 2026-11-30. Licencia MIT, de Daniel Miessler y colaboradores.
+  La usa la pestaña **Discovery** como lista por defecto.
+
+Para usar otra lista (por ejemplo `raft-medium-directories.txt` de tu clon de SecLists),
+elegí "Propia" en Discovery y cargá el archivo.

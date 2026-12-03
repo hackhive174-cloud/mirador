@@ -54,6 +54,20 @@ class TestHeaders(unittest.TestCase):
         self.assertFalse(reglas.aplicar(p, [regla("header", "User-Agent: Chrome/1.0", "roto")]))
         self.assertEqual(p.headers["User-Agent"], "Chrome/1.0")
 
+    def test_match_vacio_agrega_header(self):
+        # Como Burp: Match vacío + Replace "Nombre: valor" agrega ese header
+        p = pedido()
+        self.assertTrue(reglas.aplicar(p, [regla("header", "", "X-Admin: true")]))
+        self.assertEqual(p.headers["X-Admin"], "true")
+        self.assertEqual(p.headers["User-Agent"], "Chrome/1.0")
+        # Mal escrito: se saltea
+        self.assertFalse(reglas.aplicar(pedido(), [regla("header", "", "roto")]))
+
+    def test_match_vacio_en_body_o_url_no_hace_nada(self):
+        p = pedido(body=b"abc")
+        self.assertFalse(reglas.aplicar(p, [regla("body", "", "X"), regla("url", "", "X")]))
+        self.assertEqual(p.content, b"abc")
+
     def test_sin_coincidencia_no_cambia(self):
         p = pedido()
         self.assertFalse(reglas.aplicar(p, [regla("header", "X-No-Existe", "algo")]))

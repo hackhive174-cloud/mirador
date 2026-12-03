@@ -14,7 +14,7 @@ from mirador.interfaz.comun import caja_texto
 # Más líneas que esto no se comparan (el navegador se pone lento)
 MAXIMO_LINEAS = 5000
 
-QUE = {"peticion": "Petición", "respuesta": "Respuesta"}
+QUE = {"peticion": "Request", "respuesta": "Response"}
 
 ESTILO = """
 .diff { font-family: monospace; font-size: 12px; border-collapse: collapse; width: 100%; table-layout: fixed; }
@@ -75,13 +75,13 @@ def comparar(texto_a: str, texto_b: str):
             else:
                 filas.append(("agregada", "", "", j1 + k + 1, html.escape(b)))
     if distintas == 0:
-        resumen = "Son iguales."
+        resumen = "They are identical."
     else:
-        resumen = f"{distintas} líneas distintas (de {len(lineas_a)} en A y {len(lineas_b)} en B)."
-    resumen += f"  Largo: A {len(texto_a)} · B {len(texto_b)} caracteres."
+        resumen = f"{distintas} different lines (of {len(lineas_a)} in A and {len(lineas_b)} in B)."
+    resumen += f"  Length: A {len(texto_a)} · B {len(texto_b)} characters."
     recortado = max(texto_a.count("\n"), texto_b.count("\n")) >= MAXIMO_LINEAS
     if recortado:
-        resumen += f"  Se compararon solo las primeras {MAXIMO_LINEAS} líneas."
+        resumen += f"  Only the first {MAXIMO_LINEAS} lines were compared."
     return filas, resumen
 
 
@@ -112,8 +112,8 @@ class Comparer:
     def __init__(self):
         ui.add_css(ESTILO)
         ui.label(
-            "Cargá dos peticiones o respuestas por su # del Historial (o pegá texto), y apretá Comparar. "
-            "Desde el Historial también: botón Comparer."
+            "Load two requests or responses by their # from the HTTP history (or paste text), and click Compare. "
+            "Also from the HTTP history: Comparer button."
         ).classes("text-sm text-gray-500")
 
         self.lados = {}
@@ -121,22 +121,22 @@ class Comparer:
             for lado in ("A", "B"):
                 with ui.column().classes("w-full"):
                     with ui.row().classes("w-full items-center"):
-                        numero = ui.number(f"# de {lado}", min=1, step=1, format="%d").classes("w-28")
-                        que = ui.select(QUE, value="respuesta", label="Qué").classes("w-36")
-                        ui.button("Cargar", on_click=lambda l=lado: self.cargar_por_numero(l)).props("flat")
+                        numero = ui.number(f"# for {lado}", min=1, step=1, format="%d").classes("w-28")
+                        que = ui.select(QUE, value="respuesta", label="What").classes("w-36")
+                        ui.button("Load", on_click=lambda l=lado: self.cargar_por_numero(l)).props("flat")
                     caja = caja_texto(lado, filas=10)
                     self.lados[lado] = {"numero": numero, "que": que, "caja": caja}
 
         with ui.row().classes("w-full items-center"):
-            ui.button("Comparar", on_click=self.comparar).props("color=orange")
-            ui.button("Intercambiar A y B", on_click=self.intercambiar).props("flat")
+            ui.button("Compare", on_click=self.comparar).props("color=orange")
+            ui.button("Swap A and B", on_click=self.intercambiar).props("flat")
             self.resumen = ui.label("")
         self.resultado = ui.html("", sanitize=False).classes("w-full")
 
     def cargar_por_numero(self, lado):
         partes = self.lados[lado]
         if not partes["numero"].value:
-            ui.notify(f"Escribí el # de la petición para {lado}", type="warning")
+            ui.notify(f"Type the request # for {lado}", type="warning")
             return
         con = db.conectar()
         try:
@@ -144,7 +144,7 @@ class Comparer:
         finally:
             con.close()
         if fila is None:
-            ui.notify(f"No existe la petición #{int(partes['numero'].value)}", type="warning")
+            ui.notify(f"Request #{int(partes['numero'].value)} does not exist", type="warning")
             return
         partes["caja"].value = texto_de(fila, partes["que"].value)
 
@@ -156,7 +156,7 @@ class Comparer:
             partes["numero"].value = id_peticion
             partes["que"].value = que
         self.resultado.set_content("")
-        self.resumen.text = f"{lado} cargado. Cargá el otro lado y apretá Comparar."
+        self.resumen.text = f"{lado} loaded. Load the other side and click Compare."
 
     def intercambiar(self):
         a, b = self.lados["A"], self.lados["B"]
@@ -167,7 +167,7 @@ class Comparer:
         texto_a = self.lados["A"]["caja"].value or ""
         texto_b = self.lados["B"]["caja"].value or ""
         if not texto_a and not texto_b:
-            ui.notify("Cargá algo en A y en B", type="warning")
+            ui.notify("Load something in A and in B", type="warning")
             return
         filas, resumen = comparar(texto_a, texto_b)
         self.resumen.text = resumen

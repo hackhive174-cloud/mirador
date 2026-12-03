@@ -13,6 +13,9 @@ MAXIMO_FILAS = 500
 # Quasar mira todas las columnas: con un "0", buscar 0 traería todas las filas.
 ESTRELLA = "★"
 
+# Cómo se ve en la columna Status una petición sin respuesta, según "intercepto"
+ESTADOS_INTERCEPT = {"frenada": "held", "soltar": "forwarding", "descartar": "dropping", "descartada": "dropped"}
+
 # La estrella se dibuja acá. "@click.stop" evita que el click abra el detalle de la fila.
 CELDA_ESTRELLA = """
 <q-td :props="props" @click.stop="$parent.$emit('marcar', props.row.id)">
@@ -31,13 +34,13 @@ CELDA_BORRAR = """
 COLUMNAS = [
     {"name": "marcada", "label": ESTRELLA, "field": "marcada", "sortable": True, "align": "left"},
     {"name": "id", "label": "#", "field": "id", "sortable": True, "align": "left"},
-    {"name": "hora", "label": "Hora", "field": "hora", "align": "left"},
-    {"name": "origen", "label": "Origen", "field": "origen", "sortable": True, "align": "left"},
-    {"name": "metodo", "label": "Método", "field": "metodo", "sortable": True, "align": "left"},
+    {"name": "hora", "label": "Time", "field": "hora", "align": "left"},
+    {"name": "origen", "label": "Source", "field": "origen", "sortable": True, "align": "left"},
+    {"name": "metodo", "label": "Method", "field": "metodo", "sortable": True, "align": "left"},
     {"name": "url", "label": "URL", "field": "url", "align": "left",
      "classes": "ellipsis", "style": "max-width: 700px"},
     {"name": "status", "label": "Status", "field": "status", "sortable": True},
-    {"name": "largo", "label": "Largo", "field": "largo", "sortable": True},
+    {"name": "largo", "label": "Length", "field": "largo", "sortable": True},
     {"name": "tags", "label": "Tags", "field": "tags", "align": "left",
      "classes": "ellipsis", "style": "max-width: 160px"},
     {"name": "borrar", "label": "", "field": "borrar"},
@@ -45,8 +48,8 @@ COLUMNAS = [
 
 
 def texto_origen(f) -> str:
-    """Origen para la tabla: "proxy", "proxy (regla)", "proxy (editada)" o "proxy (regla, editada)"."""
-    cambios = [nombre for nombre, hubo in (("regla", f["modificada"]), ("editada", f["editada"])) if hubo]
+    """Origen para la tabla: "proxy", "proxy (rule)", "proxy (edited)" o "proxy (rule, edited)"."""
+    cambios = [nombre for nombre, hubo in (("rule", f["modificada"]), ("edited", f["editada"])) if hubo]
     return f"{f['origen']} ({', '.join(cambios)})" if cambios else f["origen"]
 
 
@@ -62,15 +65,15 @@ class Historial:
         ui.add_css(".tabla-historial tbody tr.selected td { background-color: #bbdefb; }")
 
         with ui.row().classes("w-full items-center"):
-            filtro = ui.input("Filtrar (URL, método, status...)").classes("w-96").props("dense clearable")
-            self.solo_marcadas = ui.switch(f"Solo marcadas {ESTRELLA}", on_change=self.refrescar)
-            self.solo_scope = ui.switch("Solo scope", on_change=self.refrescar)
+            filtro = ui.input("Filter (URL, method, status...)").classes("w-96").props("dense clearable")
+            self.solo_marcadas = ui.switch(f"Starred only {ESTRELLA}", on_change=self.refrescar)
+            self.solo_scope = ui.switch("In scope only", on_change=self.refrescar)
             # Las reglas de scope se editan en la pestaña Scope; acá solo se resumen
             self.etiqueta_scope = ui.label("").classes("text-sm text-gray-600")
             self.contador = ui.label("")
             ui.space()
-            ui.button("Exportar revisión", on_click=self.abrir_exportar).props("flat")
-            ui.button("Limpiar todo", on_click=self.limpiar_todo).props("flat color=red")
+            ui.button("Export review", on_click=self.abrir_exportar).props("flat")
+            ui.button("Clear all", on_click=self.limpiar_todo).props("flat color=red")
 
         self._armar_dialogo_exportar()
 
@@ -78,8 +81,8 @@ class Historial:
         with ui.dialog() as self.dialogo, ui.card():
             self.dialogo_texto = ui.label("")
             with ui.row().classes("w-full justify-end"):
-                ui.button("Cancelar", on_click=lambda: self.dialogo.submit(False)).props("flat")
-                ui.button("Borrar", on_click=lambda: self.dialogo.submit(True)).props("color=red")
+                ui.button("Cancel", on_click=lambda: self.dialogo.submit(False)).props("flat")
+                ui.button("Delete", on_click=lambda: self.dialogo.submit(True)).props("color=red")
 
         self.tabla = ui.table(
             columns=COLUMNAS,
@@ -127,10 +130,10 @@ class Historial:
         if limpio:
             ui.notify(texto, type="positive")
         else:
-            ui.notify(f"{texto}, pero pueden quedar restos en el archivo temporal de la base.", type="warning")
+            ui.notify(f"{texto}, but leftovers may remain in the database temp file.", type="warning")
 
     async def borrar_fila(self, id_):
-        if not await self.confirmar(f"¿Borrar la petición #{id_}? No se puede deshacer."):
+        if not await self.confirmar(f"Delete request #{id_}? This cannot be undone."):
             return
         con = db.conectar()
         try:
@@ -142,7 +145,7 @@ class Historial:
             self.tabla.selected = []
             self.al_borrar()
         self.refrescar()
-        self.avisar_borrado(limpio, f"Petición #{id_} borrada")
+        self.avisar_borrado(limpio, f"Request #{id_} deleted")
 
     async def limpiar_todo(self):
         con = db.conectar()
@@ -151,13 +154,13 @@ class Historial:
         finally:
             con.close()
         if total == 0:
-            ui.notify("El historial ya está vacío")
+            ui.notify("The history is already empty")
             return
 
-        texto = f"Se van a borrar {total} peticiones"
+        texto = f"{total} requests will be deleted"
         if marcadas:
-            texto += f" ({marcadas} con estrella)"
-        texto += ". También las que los filtros ocultan. No se puede deshacer."
+            texto += f" ({marcadas} starred)"
+        texto += ". Including the ones hidden by filters. This cannot be undone."
         if not await self.confirmar(texto):
             return
 
@@ -169,20 +172,20 @@ class Historial:
         self.tabla.selected = []
         self.al_borrar()
         self.refrescar()
-        self.avisar_borrado(limpio, "Historial borrado")
+        self.avisar_borrado(limpio, "History cleared")
 
     # ----- Exportar la revisión (Fase 6) -----
 
     def _armar_dialogo_exportar(self):
         with ui.dialog() as self.dialogo_exportar, ui.card().classes("w-96"):
-            ui.label("Exportar la revisión").classes("text-lg")
+            ui.label("Export the review").classes("text-lg")
             self.exportar_que = ui.radio(
-                {"todas": "Todas", "marcadas": "Solo marcadas ★"}, value="todas"
+                {"todas": "All", "marcadas": "Starred only ★"}, value="todas"
             ).props("inline")
             with ui.row().classes("w-full justify-end"):
                 ui.button("JSON", on_click=lambda: self.exportar("json")).props("color=orange")
-                ui.button(".txt legible", on_click=lambda: self.exportar("txt")).props("outline color=orange")
-                ui.button("Cerrar", on_click=self.dialogo_exportar.close).props("flat")
+                ui.button("Readable .txt", on_click=lambda: self.exportar("txt")).props("outline color=orange")
+                ui.button("Close", on_click=self.dialogo_exportar.close).props("flat")
 
     def abrir_exportar(self):
         self.dialogo_exportar.open()
@@ -195,7 +198,7 @@ class Historial:
         finally:
             con.close()
         if not filas:
-            ui.notify("No hay peticiones para exportar", type="warning")
+            ui.notify("No requests to export", type="warning")
             return
         if formato == "json":
             datos = integracion.revision_json(filas, solo_marcadas)
@@ -204,14 +207,14 @@ class Historial:
             datos = integracion.revision_texto(filas, solo_marcadas)
             nombre, tipo = integracion.nombre_archivo("revision-mirador", "txt"), "text/plain"
         ui.download(datos, nombre, tipo)
-        ui.notify(f"Exportadas {len(filas)} peticiones a {nombre}", type="positive")
+        ui.notify(f"Exported {len(filas)} requests to {nombre}", type="positive")
 
     def texto_contador(self, cantidad, preparadas):
         if self.solo_scope.value and not preparadas[0]:
-            return "Scope vacío: agregá una regla de incluir en la pestaña Scope"
-        nombre = "marcadas" if self.solo_marcadas.value else "peticiones"
-        lugar = " en scope" if self.solo_scope.value else ""
-        return f"{cantidad} {nombre}{lugar} (máx. {MAXIMO_FILAS})"
+            return "Empty scope: add an include rule in the Scope tab"
+        nombre = "starred" if self.solo_marcadas.value else "requests"
+        lugar = " in scope" if self.solo_scope.value else ""
+        return f"{cantidad} {nombre}{lugar} (max. {MAXIMO_FILAS})"
 
     def refrescar(self):
         solo_marcadas = self.solo_marcadas.value
@@ -240,13 +243,13 @@ class Historial:
                 "marcada": ESTRELLA if f["marcada"] else "",
                 "id": f["id"],
                 "hora": f["fecha"][11:],  # solo HH:MM:SS
-                # Se avisa si una regla o vos en Intercept la cambiaron: buscar "regla"
-                # o "editada" en el filtro las encuentra
+                # Se avisa si una regla o vos en Intercept la cambiaron: buscar "rule"
+                # o "edited" en el filtro las encuentra
                 "origen": texto_origen(f),
                 "metodo": f["metodo"],
                 "url": f["url"],
                 # Sin respuesta: se avisa si está frenada o descartada por Interceptar
-                "status": f["status"] if f["status"] is not None else f["intercepto"] or "...",
+                "status": f["status"] if f["status"] is not None else ESTADOS_INTERCEPT.get(f["intercepto"], "..."),
                 "largo": f["largo"] or 0,
                 "tags": f["tags"],
             }

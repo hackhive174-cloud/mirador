@@ -91,7 +91,7 @@ class TestErrores(unittest.TestCase):
         grande = [[str(i) for i in range(200)], [str(i) for i in range(200)]]  # 40.000 > máx
         with self.assertRaises(ValueError) as caso:
             intruder.generar(PLANTILLA_2, "cluster", grande)
-        self.assertIn("máx.", str(caso.exception))
+        self.assertIn("max.", str(caso.exception))
 
 
 if __name__ == "__main__":

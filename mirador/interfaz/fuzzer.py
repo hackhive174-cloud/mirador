@@ -21,11 +21,11 @@ MARCA = intruder.MARCA
 
 COLUMNAS = [
     {"name": "n", "label": "#", "field": "n", "sortable": True, "align": "left"},
-    {"name": "posicion", "label": "Dónde", "field": "posicion", "sortable": True, "align": "left"},
-    {"name": "valor", "label": "Valores", "field": "valor", "align": "left",
+    {"name": "posicion", "label": "Position", "field": "posicion", "sortable": True, "align": "left"},
+    {"name": "valor", "label": "Payloads", "field": "valor", "align": "left",
      "classes": "ellipsis", "style": "max-width: 440px"},
     {"name": "status", "label": "Status", "field": "status", "sortable": True},
-    {"name": "largo", "label": "Largo", "field": "largo", "sortable": True},
+    {"name": "largo", "label": "Length", "field": "largo", "sortable": True},
     {"name": "milis", "label": "ms", "field": "milis", "sortable": True},
 ]
 
@@ -121,32 +121,32 @@ class Fuzzer:
         self.respuestas = {}  # n -> texto de la respuesta, para verla al clickear
 
         ui.label(
-            f"1) Cargá una petición  2) Marcá una o varias posiciones (botón, o a mano con {MARCA}valor{MARCA})  "
-            "3) Elegí el modo y poné los valores  4) Iniciar"
+            f"1) Load a request  2) Mark one or more positions (button, or by hand with {MARCA}value{MARCA})  "
+            "3) Pick the attack type and add payloads  4) Start"
         ).classes("text-sm text-gray-500")
 
         with ui.grid(columns=2).classes("w-full"):
             with ui.column().classes("w-full"):
-                self.caja_plantilla = caja_texto("Petición (plantilla)", filas=16)
+                self.caja_plantilla = caja_texto("Request (template)", filas=16)
                 with ui.row().classes("w-full items-center"):
-                    self.selector = ui.select({}, label="Marcar parámetro", on_change=self.al_elegir_parametro).classes("w-56")
-                    ui.button("Detectar", on_click=self.actualizar_parametros).props("flat")
-                    ui.button("Limpiar marcas", on_click=self.limpiar_marcas).props("flat")
+                    self.selector = ui.select({}, label="Mark parameter", on_change=self.al_elegir_parametro).classes("w-56")
+                    ui.button("Detect", on_click=self.actualizar_parametros).props("flat")
+                    ui.button("Clear marks", on_click=self.limpiar_marcas).props("flat")
                     self.marcas = ui.label("").classes("text-sm text-gray-600")
             with ui.column().classes("w-full"):
                 with ui.row().classes("w-full items-center"):
-                    self.modo = ui.select(intruder.MODOS, value="sniper", label="Modo",
+                    self.modo = ui.select(intruder.MODOS, value="sniper", label="Attack type",
                                           on_change=self.al_cambiar_modo).classes("w-48")
                     self.ayuda_modo = ui.label("").classes("text-sm text-gray-500")
-                self.caja_valores = caja_texto("Valores (uno por línea)", filas=10)
-                self.caja_valores2 = caja_texto("Valores de la posición 2 (uno por línea)", filas=10)
+                self.caja_valores = caja_texto("Payloads (one per line)", filas=10)
+                self.caja_valores2 = caja_texto("Payloads for position 2 (one per line)", filas=10)
                 self.caja_valores2.set_visibility(False)
                 with ui.row().classes("items-center"):
-                    self.codificar = ui.checkbox("URL-encodear valores", value=True)
-                    self.rps = ui.number("Máx. por segundo (0 = sin límite)", value=0, min=0, step=1).classes("w-56")
+                    self.codificar = ui.checkbox("URL-encode payloads", value=True)
+                    self.rps = ui.number("Max per second (0 = no limit)", value=0, min=0, step=1).classes("w-56")
                 with ui.row().classes("items-center"):
-                    self.boton_iniciar = ui.button("Iniciar", on_click=self.iniciar).props("color=orange")
-                    self.boton_detener = ui.button("Detener", on_click=self.pedir_detener).props("flat")
+                    self.boton_iniciar = ui.button("Start", on_click=self.iniciar).props("color=orange")
+                    self.boton_detener = ui.button("Stop", on_click=self.pedir_detener).props("flat")
                     self.boton_detener.disable()
                     self.progreso = ui.label("")
 
@@ -160,7 +160,7 @@ class Fuzzer:
         with ui.dialog() as self.dialogo, ui.card().classes("w-full max-w-5xl"):
             self.dialogo_titulo = ui.label("").classes("text-lg")
             self.dialogo_caja = caja_texto(editable=False, filas=28)
-            ui.button("Cerrar", on_click=self.dialogo.close)
+            ui.button("Close", on_click=self.dialogo.close)
 
         self.caja_plantilla.on_value_change(self.contar_marcas)
         self.al_cambiar_modo()
@@ -175,7 +175,7 @@ class Fuzzer:
         opciones = detectar_parametros(self.caja_plantilla.value or "")
         self.selector.set_options(opciones, value=None)
         if not opciones:
-            ui.notify(f"No encontré parámetros. Podés marcar la posición a mano con {MARCA}valor{MARCA}.")
+            ui.notify(f"No parameters found. You can mark the position by hand with {MARCA}value{MARCA}.")
 
     def al_elegir_parametro(self, evento):
         if not evento.value:
@@ -192,11 +192,11 @@ class Fuzzer:
     def contar_marcas(self, *_):
         n = (self.caja_plantilla.value or "").count(MARCA)
         if n % 2 == 0 and n > 0:
-            self.marcas.text = f"{n // 2} posición(es)"
+            self.marcas.text = f"{n // 2} position(s)"
         elif n == 0:
-            self.marcas.text = "sin posiciones"
+            self.marcas.text = "no positions"
         else:
-            self.marcas.text = f"⚠ {n} marcas (tienen que ser pares)"
+            self.marcas.text = f"⚠ {n} marks (they must come in pairs)"
         self.al_cambiar_modo()
 
     def al_cambiar_modo(self, *_):
@@ -205,10 +205,10 @@ class Fuzzer:
         # La 2ª caja de valores solo se muestra en pitchfork/cluster con 2+ posiciones
         self.caja_valores2.set_visibility(varias and posiciones >= 2)
         textos = {
-            "sniper": "Un valor por vez en cada posición (las otras quedan con su valor original).",
-            "battering": "El mismo valor en todas las posiciones a la vez.",
-            "pitchfork": "Una lista por posición; avanzan en paralelo (1º con 1º, 2º con 2º...).",
-            "cluster": "Una lista por posición; prueba todas las combinaciones.",
+            "sniper": "One payload at a time in each position (the others keep their original value).",
+            "battering": "The same payload in every position at once.",
+            "pitchfork": "One list per position; they advance in parallel (1st with 1st, 2nd with 2nd...).",
+            "cluster": "One list per position; tries every combination.",
         }
         self.ayuda_modo.text = textos.get(self.modo.value, "")
 
@@ -216,7 +216,7 @@ class Fuzzer:
         self.detener = True
 
     def ver_respuesta(self, n):
-        self.dialogo_titulo.text = f"Resultado #{n}"
+        self.dialogo_titulo.text = f"Result #{n}"
         self.dialogo_caja.value = self.respuestas.get(n, "")
         self.dialogo.open()
 
@@ -284,5 +284,5 @@ class Fuzzer:
             self.corriendo = False
             self.boton_iniciar.enable()
             self.boton_detener.disable()
-            estado = "detenido" if self.detener else "terminado"
-            self.progreso.text = f"{estado}: {len(self.tabla.rows)} resultados"
+            estado = "stopped" if self.detener else "finished"
+            self.progreso.text = f"{estado}: {len(self.tabla.rows)} results"

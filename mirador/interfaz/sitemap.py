@@ -11,7 +11,7 @@ from mirador.interfaz import scope
 
 COLUMNAS = [
     {"name": "id", "label": "#", "field": "id", "sortable": True, "align": "left"},
-    {"name": "metodo", "label": "Método", "field": "metodo", "sortable": True, "align": "left"},
+    {"name": "metodo", "label": "Method", "field": "metodo", "sortable": True, "align": "left"},
     {"name": "url", "label": "URL", "field": "url", "align": "left",
      "classes": "ellipsis", "style": "max-width: 600px"},
     {"name": "status", "label": "Status", "field": "status", "sortable": True},
@@ -82,19 +82,19 @@ class Sitemap:
 
         with ui.row().classes("w-full items-center"):
             # Mismo valor que el del Historial: prenderlo acá lo prende allá, y al revés
-            ui.switch("Solo scope").bind_value(interruptor_scope, "value")
+            ui.switch("In scope only").bind_value(interruptor_scope, "value")
             interruptor_scope.on_value_change(self.refrescar)
-            ui.button("Expandir todo", on_click=lambda: self.arbol.expand()).props("flat")
-            ui.button("Contraer todo", on_click=lambda: self.arbol.collapse()).props("flat")
+            ui.button("Expand all", on_click=lambda: self.arbol.expand()).props("flat")
+            ui.button("Collapse all", on_click=lambda: self.arbol.collapse()).props("flat")
             self.contador = ui.label("")
         self.interruptor = interruptor_scope
 
         with ui.row().classes("w-full no-wrap items-start"):
             with ui.card().classes("w-1/3").props("flat bordered"):
                 self.arbol = ui.tree([], on_select=self.elegir).props("dense no-transition")
-                self.arbol._props["no-nodes-label"] = "Todavía no hay nada capturado (o nada en scope)"
+                self.arbol._props["no-nodes-label"] = "Nothing captured yet (or nothing in scope)"
             with ui.column().classes("w-2/3"):
-                self.titulo = ui.label("Elegí un sitio o una ruta del árbol").classes("text-lg")
+                self.titulo = ui.label("Pick a site or a path from the tree").classes("text-lg")
                 self.tabla = ui.table(
                     columns=COLUMNAS, rows=[], row_key="id",
                     pagination={"rowsPerPage": 20, "sortBy": "id", "descending": True},
@@ -124,10 +124,10 @@ class Sitemap:
         self.filas = filas
 
         sitios = len({partir_url(f["url"])[0] for f in filas})
-        lugar = " en scope" if self.interruptor.value else ""
-        self.contador.text = f"{len(filas)} peticiones{lugar} en {sitios} sitios"
+        lugar = " in scope" if self.interruptor.value else ""
+        self.contador.text = f"{len(filas)} requests{lugar} across {sitios} sites"
         if self.interruptor.value and not preparadas[0]:
-            self.contador.text = "Scope vacío: agregá una regla de incluir en la pestaña Scope"
+            self.contador.text = "Empty scope: add an include rule in the Scope tab"
 
         # Se conservan los nodos abiertos y el elegido (los que todavía existan)
         abiertos = list(self.arbol._props.get("expanded") or [])
@@ -145,11 +145,11 @@ class Sitemap:
 
     def mostrar_rama(self):
         if not self.elegido:
-            self.titulo.text = "Elegí un sitio o una ruta del árbol"
+            self.titulo.text = "Pick a site or a path from the tree"
             self.tabla.rows = []
         else:
             filas = [f for f in self.filas if en_rama(f["url"], self.elegido)]
-            self.titulo.text = f"{self.elegido}  ·  {len(filas)} peticiones (clickeá una para verla)"
+            self.titulo.text = f"{self.elegido}  ·  {len(filas)} requests (click one to view it)"
             self.tabla.rows = [
                 {"id": f["id"], "metodo": f["metodo"], "url": f["url"],
                  "status": f["status"] if f["status"] is not None else "..."}

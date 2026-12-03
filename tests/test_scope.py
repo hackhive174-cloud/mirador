@@ -74,7 +74,7 @@ class TestReglas(unittest.TestCase):
 
     def test_sin_incluir_nada_esta_en_scope(self):
         r = reglas(("excluir", "/static"))
-        self.assertEqual(scope.explicar("https://a.com/", r), (False, "no hay reglas de incluir activas"))
+        self.assertEqual(scope.explicar("https://a.com/", r), (False, "no active include rules"))
 
     def test_apagadas_y_rotas_se_ignoran(self):
         r = scope.preparar([
@@ -105,14 +105,14 @@ class TestBaseYMigracion(unittest.TestCase):
         self.assertEqual(len(db.reglas_scope(self.con)), 1)
 
     def test_migra_el_campo_de_b1_una_sola_vez(self):
-        db.guardar_ajuste(self.con, scope.CLAVE, "example.com, https://www.example.org/wiki/Hola")
+        db.guardar_ajuste(self.con, scope.CLAVE, "mormon.garden, https://es.wikipedia.org/wiki/Hola")
         self.assertEqual(scope.migrar_campo_viejo(self.con), 2)
         patrones = sorted(r["patron"] for r in db.reglas_scope(self.con))
-        self.assertEqual(patrones, ["*.example.com", "*.www.example.org"])
-        self.assertIn("*.example.com", scope.aviso_migracion(self.con))
+        self.assertEqual(patrones, ["*.es.wikipedia.org", "*.mormon.garden"])
+        self.assertIn("*.mormon.garden", scope.aviso_migracion(self.con))
         # Igual que en B1: el dominio incluye sus subdominios
         r = scope.cargar(self.con)
-        self.assertTrue(scope.en_scope("https://mu.example.com/", r))
+        self.assertTrue(scope.en_scope("https://mu.mormon.garden/", r))
         # Una segunda vez no hace nada, aunque borres las reglas
         for f in db.reglas_scope(self.con):
             db.borrar_regla_scope(self.con, f["id"])

@@ -111,6 +111,18 @@ def cookies():
     return resp
 
 
+@app.get("/panel/")
+def panel():
+    # Un "directorio" para probar Discovery: /panel redirige (308) a /panel/,
+    # y adentro hay /panel/config. No está enlazado desde ninguna página.
+    return "<!doctype html><title>panel</title><h1>Panel interno</h1>"
+
+
+@app.get("/panel/config")
+def panel_config():
+    return jsonify({"debug": True, "version": "1.0"})
+
+
 @app.get("/salir")
 def salir():
     # Borra la cookie de sesión
