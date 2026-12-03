@@ -109,5 +109,42 @@ class TestAplicar(unittest.TestCase):
         self.assertNotIn("onclick", inspector.tabla_html([("a", "b")]))
 
 
+class TestAgregar(unittest.TestCase):
+    def test_header_nuevo_al_final(self):
+        nuevo = inspector.agregar(PETICION, "headers", "X-Test", "1")
+        self.assertIn("X-Test: 1", nuevo)
+        # El nuevo aparece como una fila más del Inspector
+        self.assertIn(("X-Test", "1"), inspector.secciones(nuevo)["headers"])
+
+    def test_query_nueva_se_suma(self):
+        nuevo = inspector.agregar(PETICION, "query", "roleid", "1")
+        self.assertIn("roleid=1", nuevo)
+        self.assertIn(("roleid", "1"), inspector.secciones(nuevo)["query"])
+
+    def test_cookie_nueva_se_suma_al_header_existente(self):
+        nuevo = inspector.agregar(PETICION, "cookies", "admin", "true")
+        self.assertIn("; admin=true", nuevo)
+        self.assertIn(("admin", "true"), inspector.secciones(nuevo)["cookies"])
+
+    def test_cookie_se_crea_si_no_hay(self):
+        sin_cookie = "GET / HTTP/1.1\nHost: x\n\n"
+        nuevo = inspector.agregar(sin_cookie, "cookies", "a", "1")
+        self.assertIn("Cookie: a=1", nuevo)
+
+    def test_body_form_agrega_parametro(self):
+        form = "POST /x HTTP/1.1\nContent-Type: application/x-www-form-urlencoded\n\nuser=ana"
+        nuevo = inspector.agregar(form, "body", "roleid", "1")
+        self.assertTrue(nuevo.endswith("user=ana&roleid=1"))
+
+    def test_body_json_agrega_clave_tipada(self):
+        js = 'POST /x HTTP/1.1\nContent-Type: application/json\n\n{"user": "ana"}'
+        nuevo = inspector.agregar(js, "body", "roleid", "1")
+        # Valor JSON válido -> queda como número
+        self.assertTrue(nuevo.endswith('{"user": "ana", "roleid": 1}'))
+
+    def test_sin_nombre_no_cambia(self):
+        self.assertEqual(inspector.agregar(PETICION, "headers", "", "x"), PETICION)
+
+
 if __name__ == "__main__":
     unittest.main()

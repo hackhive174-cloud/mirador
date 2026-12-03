@@ -64,7 +64,7 @@ class Intercept:
                 with ui.tabs().props("dense align=left no-caps").classes("text-sm") as self.pestanas:
                     self.tab_pretty = ui.tab("Pretty")
                     tab_raw = ui.tab("Raw")
-                with ui.tab_panels(self.pestanas, value=tab_raw).classes("w-full"):
+                with ui.tab_panels(self.pestanas, value=self.tab_pretty).classes("w-full"):
                     with ui.tab_panel(self.tab_pretty).classes("p-0"):
                         self.vista_pretty = ui.html("", sanitize=False).classes("w-full")
                         ui.label("Read only: edit in the Raw tab.").classes("text-xs text-gray-500")

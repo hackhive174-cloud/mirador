@@ -72,7 +72,7 @@ class Repetidor:
                     self.req_pretty_tab = ui.tab("Pretty")
                     req_raw_tab = ui.tab("Raw")
                     self.req_hex_tab = ui.tab("Hex")
-                with ui.tab_panels(self.tabs_req, value=req_raw_tab).classes("w-full"):
+                with ui.tab_panels(self.tabs_req, value=self.req_pretty_tab).classes("w-full"):
                     with ui.tab_panel(self.req_pretty_tab).classes("p-0"):
                         self.req_pretty = ui.html("", sanitize=False).classes("w-full")
                         ui.label("Read only: edit in the Raw tab.").classes("text-xs text-gray-500")
@@ -107,7 +107,7 @@ class Repetidor:
                 resp_raw_tab = ui.tab("Raw")
                 self.resp_hex_tab = ui.tab("Hex")
                 self.resp_render_tab = ui.tab("Render")
-            with ui.tab_panels(self.tabs_resp, value=resp_raw_tab).classes("w-full"):
+            with ui.tab_panels(self.tabs_resp, value=self.resp_pretty_tab).classes("w-full"):
                 with ui.tab_panel(self.resp_pretty_tab).classes("p-0"):
                     self.resp_pretty = ui.html("", sanitize=False).classes("w-full")
                 with ui.tab_panel(resp_raw_tab).classes("p-0"):

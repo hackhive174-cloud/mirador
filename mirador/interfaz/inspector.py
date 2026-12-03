@@ -222,6 +222,70 @@ def _body_cambiado(body, content_type, indice, nombre, valor):
     return _cambiar_par(limpio, indice, nombre, valor)
 
 
+def agregar(texto, clave, nombre, valor):
+    """Agrega un parámetro NUEVO a la sección `clave` (query, body, cookies o headers)
+    y devuelve la petición (texto de Raw). Como en Burp: escribís nombre y valor y se
+    suma al final. Para 'atributos' no aplica (método/ruta/protocolo ya existen)."""
+    texto = (texto or "").replace("\r\n", "\n")
+    cabeza, sep, body = texto.partition("\n\n")
+    lineas = cabeza.split("\n")
+    nombre = nombre.replace("\n", " ").strip() if clave != "body" else nombre.strip()
+    if not nombre:
+        return texto
+
+    if clave == "query":
+        partes = lineas[0].split(" ")
+        if len(partes) >= 2:
+            ruta, _, query = partes[1].partition("?")
+            nuevo = f"{_codificar(nombre)}={_codificar(valor)}"
+            query = f"{query}&{nuevo}" if query else nuevo
+            partes[1] = f"{ruta}?{query}"
+            lineas[0] = " ".join(partes)
+
+    elif clave == "headers":
+        lineas.append(f"{nombre}: {valor.strip()}")
+
+    elif clave == "cookies":
+        nuevo = f"{_codificar(nombre)}={_codificar(valor)}"
+        for k in _lineas_header(lineas):  # si ya hay un header Cookie, se suma ahí
+            nombre_h, dos_puntos, crudo = lineas[k].partition(":")
+            if nombre_h.strip().lower() == "cookie":
+                lineas[k] = (f"{nombre_h}:{crudo.rstrip()}; {nuevo}"
+                             if crudo.strip() else f"{nombre_h}: {nuevo}")
+                break
+        else:  # no había Cookie: se crea uno
+            lineas.append(f"Cookie: {nuevo}")
+
+    elif clave == "body":
+        content_type = next((v.strip().lower() for n, v in secciones(texto)["headers"]
+                             if n.lower() == "content-type"), "")
+        body = _body_agregado(body, content_type, nombre, valor)
+        if body and not sep:  # si no había body, hace falta la línea en blanco
+            sep = "\n\n"
+
+    return "\n".join(lineas) + sep + body
+
+
+def _body_agregado(body, content_type, nombre, valor):
+    limpio = body.strip()
+    if "json" in content_type or limpio.startswith(("{", "[")):
+        try:
+            datos = json.loads(limpio) if limpio else {}
+        except ValueError:
+            datos = None
+        if isinstance(datos, dict):
+            # Si escribís un valor JSON válido (1, true, [..]) queda con ese tipo; si no, texto
+            try:
+                datos[nombre] = json.loads(valor)
+            except ValueError:
+                datos[nombre] = valor
+            return json.dumps(datos, ensure_ascii=False)
+        if datos is not None:
+            return body  # era una lista u otra cosa: no la tocamos
+    nuevo = f"{_codificar(nombre)}={_codificar(valor)}"
+    return f"{body.rstrip()}&{nuevo}" if limpio else nuevo
+
+
 def tabla_html(pares, evento=None, clave=""):
     """Tabla Name / Value. Todo se escapa: son datos del sitio, no de confianza.
     Con `evento`, cada fila avisa al hacerle clic (para editarla). En el JS solo van
@@ -264,6 +328,10 @@ class Inspector:
                             ui.space()
                             cuenta = ui.badge("0", color="grey-4", text_color="black")
                     contenido = ui.html("", sanitize=False).classes("w-full")
+                    # Con edición activada, cada sección (menos atributos) deja sumar uno nuevo
+                    if al_editar and clave != "atributos":
+                        ui.button("+ Add", on_click=lambda c=clave: self.abrir_agregar(c)).props(
+                            "flat dense no-caps size=sm color=orange").classes("mt-1")
                 self.partes[clave] = (cuenta, contenido)
 
     def mostrar(self, texto):
@@ -303,10 +371,22 @@ class Inspector:
         self.campo_valor.value = valor
         self.dialogo.open()
 
+    def abrir_agregar(self, clave):
+        """Abre el mismo cuadro pero en blanco, para sumar un parámetro nuevo."""
+        self.editando = (clave, None)  # indice None = modo agregar
+        self.titulo_dialogo.text = f"Add to {dict(SECCIONES)[clave]}"
+        self.campo_nombre.value = ""
+        self.campo_nombre.set_enabled(True)
+        self.campo_valor.value = ""
+        self.dialogo.open()
+
     def aplicar_edicion(self):
         clave, indice = self.editando
-        nuevo = aplicar(self.ultimo, clave, indice,
-                        self.campo_nombre.value or "", self.campo_valor.value or "")
+        nombre, valor = self.campo_nombre.value or "", self.campo_valor.value or ""
+        if indice is None:
+            nuevo = agregar(self.ultimo, clave, nombre, valor)
+        else:
+            nuevo = aplicar(self.ultimo, clave, indice, nombre, valor)
         self.dialogo.close()
         if nuevo != self.ultimo:
             self.al_editar(nuevo)
