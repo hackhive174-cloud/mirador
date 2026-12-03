@@ -1,29 +1,182 @@
 # Editar y reenviar una petición (estilo Repeater de Burp) (Paso 5).
+# Layout como Burp: Request con pestañas Pretty/Raw/Hex + Inspector editable a la
+# derecha, y Response abajo con Pretty/Raw/Hex/Render y un buscador.
+
+import html
+import re
 
 from nicegui import ui
 
-from mirador.interfaz import http_crudo, scope
+from mirador.interfaz import http_crudo, pretty
 from mirador.interfaz.comun import caja_texto, confirmar_fuera_scope
+from mirador.interfaz.inspector import Inspector
 
 EJEMPLO = "GET https://example.com/\nUser-Agent: mirador\n\n"
+
+# Estilo de las vistas de solo lectura (Raw/Hex de la respuesta y Hex del request)
+ESTILO_PRE = ("white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,monospace;"
+              "font-size:12px;line-height:1.45;margin:0;max-height:560px;overflow:auto;"
+              "border:1px solid #ddd;border-radius:4px;padding:6px;background:white")
+
+
+def _pre(texto: str) -> str:
+    """Texto plano escapado dentro de un <pre> con scroll (solo lectura)."""
+    return f"<pre style='{ESTILO_PRE}'>{html.escape(texto)}</pre>"
+
+
+def volcado_hex(texto: str) -> str:
+    """Volcado hexadecimal estilo Burp: offset, 16 bytes en hex y su ASCII."""
+    datos = (texto or "").encode("utf-8", "surrogateescape")
+    if not datos:
+        return "(empty)"
+    lineas = []
+    for off in range(0, len(datos), 16):
+        trozo = datos[off:off + 16]
+        hexs = " ".join(f"{b:02x}" for b in trozo)
+        ascii_ = "".join(chr(b) if 32 <= b < 127 else "." for b in trozo)
+        lineas.append(f"{off:08x}  {hexs:<47}  {ascii_}")
+    return "\n".join(lineas)
+
+
+def resaltar(texto: str, termino: str) -> tuple:
+    """Escapa el texto y envuelve cada aparición de 'termino' en <mark>.
+    Devuelve (html, cantidad de coincidencias). Sin término, no resalta nada."""
+    if not termino:
+        return html.escape(texto), 0
+    patron = re.compile(re.escape(termino), re.IGNORECASE)
+    partes, ultimo, cuenta = [], 0, 0
+    for m in patron.finditer(texto):
+        partes.append(html.escape(texto[ultimo:m.start()]))
+        partes.append(f"<mark>{html.escape(m.group(0))}</mark>")
+        ultimo = m.end()
+        cuenta += 1
+    partes.append(html.escape(texto[ultimo:]))
+    return "".join(partes), cuenta
 
 
 class Repetidor:
     def __init__(self):
-        with ui.row().classes("w-full items-center"):
+        ui.add_css(pretty.ESTILO)
+        self.resp_texto = ""   # respuesta cruda (para Raw/Hex/Pretty y el buscador)
+        self.resp_body = ""    # solo el body (para Render)
+
+        with ui.row().classes("w-full items-center gap-2"):
             self.boton = ui.button("Send", on_click=self.enviar).props("color=orange")
             self.info = ui.label("Edit the request and click Send.")
 
-        with ui.grid(columns=2).classes("w-full"):
-            self.caja_peticion = caja_texto("Request (editable)", filas=28)
-            self.caja_respuesta = caja_texto("Response", editable=False, filas=28)
+        # ----- Request (izquierda) + Inspector (derecha) -----
+        with ui.row().classes("w-full no-wrap items-start gap-3"):
+            with ui.column().classes("grow min-w-0 gap-0"):
+                ui.label("Request").classes("text-sm font-bold")
+                with ui.tabs().props("dense align=left no-caps").classes("text-sm") as self.tabs_req:
+                    self.req_pretty_tab = ui.tab("Pretty")
+                    req_raw_tab = ui.tab("Raw")
+                    self.req_hex_tab = ui.tab("Hex")
+                with ui.tab_panels(self.tabs_req, value=req_raw_tab).classes("w-full"):
+                    with ui.tab_panel(self.req_pretty_tab).classes("p-0"):
+                        self.req_pretty = ui.html("", sanitize=False).classes("w-full")
+                        ui.label("Read only: edit in the Raw tab.").classes("text-xs text-gray-500")
+                    with ui.tab_panel(req_raw_tab).classes("p-0"):
+                        # Editable: lo que escribís acá es lo que se envía
+                        self.caja_peticion = caja_texto("", filas=24)
+                    with ui.tab_panel(self.req_hex_tab).classes("p-0"):
+                        self.req_hex = ui.html("", sanitize=False).classes("w-full")
+                self.tabs_req.on_value_change(lambda _: self.pintar_request())
+            with ui.column().classes("w-[24rem] flex-none gap-0"):
+                # El buscador de la respuesta va acá arriba, ocupando el mismo alto que
+                # a la izquierda tienen el label "Request" + las pestañas, para que el
+                # borde de arriba del Inspector quede alineado con el de la caja Raw.
+                with ui.row().classes("w-full items-center gap-2 no-wrap").style("height:53px"):
+                    self.buscar = ui.input(placeholder="Search response").props(
+                        "dense outlined clearable").classes("grow")
+                    self.buscar.on_value_change(lambda _: self.pintar_response())
+                    self.buscar_info = ui.label("").classes(
+                        "text-xs text-gray-500 w-16 flex-none text-right")
+                # Clic en un parámetro -> se reescribe la caja Raw (como en Intercept)
+                self.inspector = Inspector(al_editar=self.editado_en_inspector)
+
+        # ----- Response (abajo, ancho completo) -----
+        with ui.column().classes("w-full gap-0"):
+            ui.label("Response").classes("text-sm font-bold")
+            with ui.tabs().props("dense align=left no-caps").classes("text-sm") as self.tabs_resp:
+                self.resp_pretty_tab = ui.tab("Pretty")
+                resp_raw_tab = ui.tab("Raw")
+                self.resp_hex_tab = ui.tab("Hex")
+                self.resp_render_tab = ui.tab("Render")
+            with ui.tab_panels(self.tabs_resp, value=resp_raw_tab).classes("w-full"):
+                with ui.tab_panel(self.resp_pretty_tab).classes("p-0"):
+                    self.resp_pretty = ui.html("", sanitize=False).classes("w-full")
+                with ui.tab_panel(resp_raw_tab).classes("p-0"):
+                    self.resp_raw = ui.html("", sanitize=False).classes("w-full")
+                with ui.tab_panel(self.resp_hex_tab).classes("p-0"):
+                    self.resp_hex = ui.html("", sanitize=False).classes("w-full")
+                with ui.tab_panel(self.resp_render_tab).classes("p-0"):
+                    self.resp_render = ui.html("", sanitize=False).classes("w-full")
+            self.tabs_resp.on_value_change(lambda _: self.pintar_response())
+
         self.caja_peticion.value = EJEMPLO
+        self.pintar_request()
+        self.pintar_response()
+        # El Inspector sigue en vivo lo que editás en Raw (barato: solo si cambió)
+        ui.timer(0.5, lambda: self.inspector.mostrar(self.caja_peticion.value))
+
+    # ----- Request -----
+
+    def _tab_es(self, valor, tab, nombre):
+        """Las pestañas de NiceGUI se comparan por el objeto o por su nombre."""
+        return valor == tab or valor == nombre
+
+    def pintar_request(self):
+        texto = self.caja_peticion.value
+        self.inspector.mostrar(texto)
+        v = self.tabs_req.value
+        if self._tab_es(v, self.req_pretty_tab, "Pretty"):
+            self.req_pretty.set_content(pretty.a_html(texto))
+        elif self._tab_es(v, self.req_hex_tab, "Hex"):
+            self.req_hex.set_content(_pre(volcado_hex(texto)))
+
+    def editado_en_inspector(self, texto):
+        """El Inspector cambió un parámetro: queda en Raw y sale así al enviar."""
+        self.caja_peticion.value = texto
+        self.pintar_request()
+
+    # ----- Response -----
+
+    def pintar_response(self):
+        termino = (self.buscar.value or "").strip()
+        _, cuenta = resaltar(self.resp_texto, termino)
+        self.buscar_info.text = f"{cuenta} matches" if termino else ""
+        v = self.tabs_resp.value
+        if self._tab_es(v, self.resp_pretty_tab, "Pretty"):
+            self.resp_pretty.set_content(pretty.a_html(self.resp_texto))
+        elif self._tab_es(v, self.resp_hex_tab, "Hex"):
+            self.resp_hex.set_content(_pre(volcado_hex(self.resp_texto)))
+        elif self._tab_es(v, self.resp_render_tab, "Render"):
+            self.resp_render.set_content(self._render(self.resp_body))
+        else:  # Raw (con el buscador resaltado)
+            cuerpo, _ = resaltar(self.resp_texto, termino)
+            self.resp_raw.set_content(f"<pre style='{ESTILO_PRE}'>{cuerpo}</pre>")
+
+    def _render(self, body):
+        """Dibuja el body en un iframe aislado (sandbox vacío = sin scripts ni red),
+        como el Render de Burp. Así una respuesta del objetivo no ejecuta nada."""
+        if not (body or "").strip():
+            return "<div class='text-gray-500 text-sm' style='padding:6px'>(no body to render)</div>"
+        srcdoc = html.escape(body, quote=True)
+        return (f"<iframe sandbox='' style='width:100%;height:540px;border:1px solid #ddd;"
+                f"border-radius:4px;background:white' srcdoc=\"{srcdoc}\"></iframe>")
+
+    # ----- Cargar / enviar -----
 
     def cargar(self, texto):
-        """Recibe una petición desde el Historial."""
+        """Recibe una petición desde el Historial, el Intercept o el detalle."""
         self.caja_peticion.value = texto
-        self.caja_respuesta.value = ""
+        self.resp_texto = ""
+        self.resp_body = ""
+        self.buscar.value = ""
         self.info.text = "Request loaded. Edit it and click Send."
+        self.pintar_request()
+        self.pintar_response()
 
     async def enviar(self):
         # Aviso de seguridad: si la URL está fuera de scope, se pide confirmación
@@ -38,9 +191,13 @@ class Repetidor:
 
         if "error" in resultado:
             self.info.text = f"Error: {resultado['error']}"
-            self.caja_respuesta.value = ""
+            self.resp_texto = ""
+            self.resp_body = ""
+            self.pintar_response()
             return
         self.info.text = (
             f"Status {resultado['status']}  ·  {resultado['largo']} bytes  ·  {resultado['milis']} ms"
         )
-        self.caja_respuesta.value = resultado["texto"]
+        self.resp_texto = resultado["texto"]
+        self.resp_body = resultado.get("body", "")
+        self.pintar_response()
