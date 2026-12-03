@@ -7,6 +7,11 @@ REM ============================================
 
 cd /d "%~dp0"
 
+REM Liberar los puertos por si quedo una instancia vieja colgada (motor 8080,
+REM interfaz 8081). Sin esto, la nueva no toma el puerto y seguis viendo la vieja.
+echo Liberando los puertos 8080 y 8081 (por si quedo algo de antes)...
+powershell -NoProfile -Command "foreach ($p in 8080,8081) { Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue } }"
+
 echo Arrancando el motor (mitmproxy)...
 start "mirador-motor" cmd /k ".venv-motor\Scripts\python.exe -m mirador.motor"
 
