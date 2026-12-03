@@ -248,8 +248,10 @@ class Historial:
                 "origen": texto_origen(f),
                 "metodo": f["metodo"],
                 "url": f["url"],
-                # Sin respuesta: se avisa si está frenada o descartada por Interceptar
-                "status": f["status"] if f["status"] is not None else ESTADOS_INTERCEPT.get(f["intercepto"], "..."),
+                # Sin respuesta: un frame de WebSocket no tiene (se muestra "—"); si no,
+                # se avisa si está frenada o descartada por Interceptar
+                "status": f["status"] if f["status"] is not None
+                else ("—" if f["origen"] == "websocket" else ESTADOS_INTERCEPT.get(f["intercepto"], "...")),
                 "largo": f["largo"] or 0,
                 "tags": f["tags"],
             }

@@ -161,9 +161,12 @@ def resumen(con, cantidad=500, solo_marcadas=False, en_scope=None) -> list:
         con.create_function("en_scope", 1, en_scope)
         condiciones.append("en_scope(url)")
     donde = "WHERE " + " AND ".join(condiciones) if condiciones else ""
+    # Para un frame de WebSocket el contenido está en req_body (no hay respuesta):
+    # el largo sale de ahí. Para el resto, del body de la respuesta, como siempre.
     return con.execute(
-        "SELECT id, fecha, metodo, url, status, length(resp_body) AS largo, origen, marcada,"
-        f" intercepto, modificada, editada, tags FROM peticiones {donde} ORDER BY id DESC LIMIT ?",
+        "SELECT id, fecha, metodo, url, status,"
+        " CASE WHEN origen = 'websocket' THEN length(req_body) ELSE length(resp_body) END AS largo,"
+        f" origen, marcada, intercepto, modificada, editada, tags FROM peticiones {donde} ORDER BY id DESC LIMIT ?",
         (cantidad,),
     ).fetchall()
 

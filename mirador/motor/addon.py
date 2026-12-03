@@ -126,6 +126,28 @@ class Mirador:
         )
         print(f"<<< #{id_peticion} {respuesta.status_code} {flow.request.pretty_url}")
 
+    # mitmproxy llama a este método por cada mensaje de un WebSocket ya abierto
+    # (cada "Send" del chat, en los dos sentidos). Solo lo CAPTURAMOS para verlo en
+    # el Historial: no se frena ni se edita. El Intercept de WebSockets sigue fuera
+    # de alcance (ver SPEC.md); frenar un frame podría colgar el socket.
+    def websocket_message(self, flow: http.HTTPFlow) -> None:
+        # El último mensaje de la lista es el que acaba de llegar
+        mensaje = flow.websocket.messages[-1]
+        # from_client: lo mandó el navegador (ida, "WS→"). Si no, vino del servidor
+        # (vuelta, "WS←"). Las flechas solo se guardan/muestran en la interfaz (web,
+        # UTF-8); en la consola se imprime ASCII para no romper en Windows.
+        metodo = "WS→" if mensaje.from_client else "WS←"
+        id_mensaje = db.guardar_peticion(
+            self.con,
+            metodo,
+            flow.request.pretty_url,
+            [],  # un frame de WebSocket no tiene headers propios
+            bytes(mensaje.content),
+            origen="websocket",
+        )
+        direccion = "OUT" if mensaje.from_client else "IN "
+        print(f"=W= #{id_mensaje} {direccion} {flow.request.pretty_url} ({len(mensaje.content)} bytes)")
+
     # Al apagar mitmproxy, cerramos la base prolijamente
     def done(self) -> None:
         self.con.close()

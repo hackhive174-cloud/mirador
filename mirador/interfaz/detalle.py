@@ -75,6 +75,11 @@ class Detalle:
         self.nota.value = f["nota"]
         for boton in self.botones:
             boton.enable()
+        # Un frame de WebSocket no es una petición HTTP: Repeater, Fuzzer, Discovery y
+        # curl no aplican. Quedan Comparer (comparar dos frames) y el asistente.
+        if f["origen"] == "websocket":
+            for boton in (self.boton_rep, self.boton_fuz, self.boton_desc, self.boton_curl):
+                boton.disable()
         self.boton_guardar.enable()
 
     def limpiar(self):

@@ -99,8 +99,21 @@ def burp_a_completo(texto_burp, base, texto_original, body_original) -> str:
     return f"{metodo} {url}\n{lineas}\n\n{body}"
 
 
+def _campo(fila, nombre, por_defecto=""):
+    """Lee una columna que puede no estar (sqlite.Row o dict de un test)."""
+    try:
+        valor = fila[nombre]
+    except (KeyError, IndexError):
+        return por_defecto
+    return por_defecto if valor is None else valor
+
+
 def texto_respuesta(fila) -> str:
     """Arma el texto crudo de la respuesta guardada (o avisa si no llegó)."""
+    # Un frame de WebSocket es un mensaje de una sola vía: no hay respuesta.
+    if _campo(fila, "origen") == "websocket":
+        sentido = "client → server" if fila["metodo"] == "WS→" else "server → client"
+        return f"(WebSocket frame, {sentido}. The message is shown on the Request side.)"
     if fila["status"] is None:
         return "(no response yet, or the connection failed)"
     cabeza = f"HTTP {fila['status']}\n{headers_a_texto(fila['resp_headers'])}"
