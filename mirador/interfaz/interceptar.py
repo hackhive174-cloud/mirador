@@ -15,11 +15,9 @@ from mirador.interfaz.inspector import Inspector
 
 
 class Intercept:
-    def __init__(self, interruptor, insignia, a_repeater, a_fuzzer, a_comparer):
-        """interruptor (el switch de Intercept) e insignia (el numerito de frenadas)
-        viven en la barra de arriba. El switch solo se muestra cuando estás parado en
-        Intercept (lo maneja __main__). a_repeater / a_fuzzer / a_comparer son del Action."""
-        self.interruptor = interruptor
+    def __init__(self, insignia, a_repeater, a_fuzzer, a_comparer):
+        """insignia: el numerito rojo en la pestaña Proxy (peticiones frenadas).
+        a_repeater / a_fuzzer / a_comparer son del Action."""
         self.insignia = insignia
         self.a_repeater = a_repeater
         self.a_fuzzer = a_fuzzer
@@ -31,17 +29,14 @@ class Intercept:
         self.original = ""   # texto de la elegida tal como llegó (para ver si la editaste)
         self.firma = None    # para no redibujar si nada cambió
 
-        interruptor.on_value_change(self.al_cambiar)
-
         # Sub-tabs HTTP / WebSockets: se auto-seleccionan según lo que está frenado,
-        # igual que en Burp Suite (mismo switch de on/off para ambos).
+        # igual que en Burp Suite (mismo botón de on/off para ambos).
         with ui.tabs().props("dense align=left no-caps").classes("text-sm") as self.tabs_tipo:
             self.tab_http = ui.tab("HTTP")
             self.tab_ws   = ui.tab("WebSockets")
         self.tabs_tipo.set_value(self.tab_http)
 
-        # Barra como la de Burp: Forward, Drop, Action, comentario. El on/off se lee en el
-        # texto grande de abajo ("Intercept is on/off...") y en el switch de arriba.
+        # Barra de acciones como Burp: Forward, Drop, Action, botón on/off, comentario
         with ui.row().classes("w-full items-center gap-2"):
             self.boton_forward = ui.button("Forward", on_click=lambda: self.decidir("soltar")).props("outline")
             self.boton_drop = ui.button("Drop", on_click=lambda: self.decidir("descartar")).props("outline")
@@ -53,6 +48,10 @@ class Intercept:
                 ui.separator()
                 ui.item("Copy URL", on_click=self.copiar_url)
                 ui.item("Undo my edits", on_click=self.restaurar)
+            # Botón on/off al estilo Burp: naranja cuando está activo, gris cuando no
+            self.boton_intercept = ui.button(
+                "Intercept is off", on_click=self._toggle_intercept
+            ).props("outline color=grey-7")
             # Se guarda como nota de la petición (la ves después en el HTTP history)
             self.comentario = ui.input(placeholder="Comment this item").props("dense outlined").classes("w-72")
             ui.space()
@@ -93,12 +92,13 @@ class Intercept:
         self.refrescar()
         ui.timer(0.5, self.refrescar)
 
-    # ----- Interruptor -----
+    # ----- Toggle on/off -----
 
-    def al_cambiar(self, evento):
+    def _toggle_intercept(self):
         con = db.conectar()
         try:
-            db.cambiar_interceptar(con, evento.value)
+            prendido = db.interceptando(con)
+            db.cambiar_interceptar(con, not prendido)
         finally:
             con.close()
 
@@ -288,9 +288,14 @@ class Intercept:
         finally:
             con.close()
 
-        # El switch sigue a la base: el motor lo apaga al arrancar
-        if self.interruptor.value != prendido:
-            self.interruptor.value = prendido
+        # Botón on/off: naranja + "Intercept is on" cuando está activo
+        if prendido:
+            self.boton_intercept.props("outline color=orange")
+            self.boton_intercept.text = "Intercept is on"
+        else:
+            self.boton_intercept.props("outline color=grey-7")
+            self.boton_intercept.text = "Intercept is off"
+
         # El Inspector sigue lo que vas editando en Raw (un frame de WS no es HTTP:
         # queda vacío). Solo se redibuja si cambió.
         self.inspector.mostrar("" if self.es_ws else self.caja.value)
@@ -299,12 +304,10 @@ class Intercept:
         self.insignia.set_visibility(bool(filas))
         if filas:
             self.contador.text = f"1 of {len(filas)} held" if len(filas) > 1 else "1 held"
-        elif prendido:
-            self.contador.text = ""
-            self.titulo.text = "Intercept is on: waiting for the next request..."
         else:
             self.contador.text = ""
-            self.titulo.text = "Intercept is off: requests go through without stopping."
+            if not self.elegida:
+                self.titulo.text = ""
 
         firma = tuple(f["id"] for f in filas)
         if firma == self.firma:
