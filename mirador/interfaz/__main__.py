@@ -75,11 +75,16 @@ def pagina():
                             for hoja, nombre in subs:
                                 ui.tab(hoja, nombre)
                         filas_sub[grupo] = fila
+            # Switch de Intercept, arriba a la derecha. Solo se ve cuando estás parado
+            # en la pestaña Intercept (lo maneja ir_a). Empieza oculto.
+            interruptor = ui.switch("Intercept").props("color=orange").classes("shrink-0 mt-1")
+            interruptor.set_visibility(False)
 
     def ir_a(hoja):
         """Muestra un panel y marca su pestaña de arriba y su sub-pestaña."""
         grupo = grupo_de[hoja]
         ultima[grupo] = hoja
+        interruptor.set_visibility(hoja == "intercept")
         # Primero el panel: así, cuando las pestañas avisen del cambio, ven que ya
         # está y no vuelven a llamar acá (si no, sería un bucle)
         paneles.set_value(hoja)
@@ -135,7 +140,7 @@ def pagina():
             partes["detalle"] = Detalle(a_repeater, a_fuzzer, a_comparer, a_discovery,
                                         al_guardar=lambda: partes["historial"].refrescar())
         with ui.tab_panel("intercept"):
-            Intercept(insignia, a_repeater, a_fuzzer, a_comparer)
+            Intercept(interruptor, insignia, a_repeater, a_fuzzer, a_comparer)
         with ui.tab_panel("opciones"):
             # Como Proxy > Options en Burp: ahí vive "Match and replace"
             # (ej: cambiar siempre el valor de una cookie)
