@@ -1,3 +1,5 @@
 nicegui==3.18.0
 # httpx ya viene con nicegui; se fija acá porque el Repeater y el Fuzzer lo usan directo
 httpx==0.28.1
+# dulwich: Python puro para parsear objetos git (Git Exposed en Discovery)
+dulwich==0.22.8

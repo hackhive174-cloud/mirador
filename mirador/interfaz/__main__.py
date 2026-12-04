@@ -14,6 +14,7 @@ from mirador.interfaz.decoder import Decoder
 from mirador.interfaz.detalle import Detalle
 from mirador.interfaz.discovery import Discovery
 from mirador.interfaz.fuzzer import Fuzzer
+from mirador.interfaz.git_expuesto import GitExpuesto
 from mirador.interfaz.historial import Historial
 from mirador.interfaz.interceptar import Intercept
 from mirador.interfaz.panel_scope import PanelScope
@@ -31,7 +32,7 @@ GRUPOS = [
     ("repeater", "Repeater", []),
     ("decoder", "Decoder", []),
     ("comparer", "Comparer", []),
-    ("discovery", "Discovery", []),  # esta no está en Burp: la inventamos nosotros
+    ("discovery", "Discovery", [("disco", "Discover"), ("git-exposed", "Git Exposed")]),
 ]
 
 # Como en Burp, si no entran, las pestañas bajan a otro renglón (en vez de flechitas)
@@ -119,8 +120,12 @@ def pagina():
         ir_a("fuzzer")
 
     def a_discovery(url):
-        partes["discovery"].cargar(url)
-        ir_a("discovery")
+        partes["disco"].cargar(url)
+        ir_a("disco")
+
+    def a_git_exposed(url):
+        partes["git-exposed"].cargar(url)
+        ir_a("git-exposed")
 
     def a_comparer(lado, texto, id_peticion, que):
         partes["comparer"].cargar(lado, texto, id_peticion, que)
@@ -149,8 +154,10 @@ def pagina():
             partes["repeater"] = Repetidor()
         with ui.tab_panel("fuzzer"):
             partes["fuzzer"] = Fuzzer()
-        with ui.tab_panel("discovery"):
-            partes["discovery"] = Discovery(ver_en_historial)
+        with ui.tab_panel("disco"):
+            partes["disco"] = Discovery(ver_en_historial)
+        with ui.tab_panel("git-exposed"):
+            partes["git-exposed"] = GitExpuesto()
         with ui.tab_panel("scope"):
             PanelScope()
         with ui.tab_panel("sitemap"):
