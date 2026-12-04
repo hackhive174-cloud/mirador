@@ -8,8 +8,6 @@ from mirador.guardado import db
 from mirador.interfaz import comparer, http_crudo, integracion
 from mirador.interfaz.comun import caja_texto
 
-TITULO_VACIO = "Click a row in the table to see the details"
-
 
 class Detalle:
     def __init__(self, a_repeater, a_fuzzer, a_comparer, a_discovery, al_guardar=None):
@@ -21,21 +19,28 @@ class Detalle:
         self.a_comparer = a_comparer
         self.al_guardar = al_guardar or (lambda: None)
 
-        with ui.row().classes("w-full items-center"):
-            self.titulo = ui.label(TITULO_VACIO).classes("text-lg")
-            ui.space()
-            self.boton_rep = ui.button("Send to Repeater", on_click=lambda: a_repeater(self.texto_completo()))
-            self.boton_fuz = ui.button("Send to Fuzzer", on_click=lambda: a_fuzzer(self.texto_completo()))
+        # "Discover from here" queda como botón suelto; el resto de las acciones van
+        # agrupadas en un menú Action (como el de Intercept). La URL no se repite acá:
+        # ya se ve en la tabla del historial.
+        with ui.row().classes("w-full items-center gap-2"):
             self.boton_desc = ui.button("Discover from here", on_click=lambda: a_discovery(self.fila["url"]))
-            self.boton_curl = ui.button("Copy as curl", on_click=self.copiar_curl)
-            # Comparer: elegís qué parte va y de qué lado
-            with ui.dropdown_button("Comparer", auto_close=True) as self.boton_comp:
+            with ui.dropdown_button("Action", auto_close=True) as self.boton_action:
+                self.item_rep = ui.item("Send to Repeater", on_click=lambda: a_repeater(self.texto_completo()))
+                self.item_fuz = ui.item("Send to Fuzzer", on_click=lambda: a_fuzzer(self.texto_completo()))
+                ui.separator()
+                self.item_curl = ui.item("Copy as curl", on_click=self.copiar_curl)
+                ui.separator()
+                # Comparer: qué parte (Request/Response) y de qué lado (A/B)
                 for que, nombre in (("peticion", "Request"), ("respuesta", "Response")):
                     for lado in ("A", "B"):
-                        ui.item(f"{nombre} as {lado}",
+                        ui.item(f"Send to Comparer ({nombre} as {lado})",
                                 on_click=lambda q=que, l=lado: self.al_comparer(l, q))
-            self.boton_asistente = ui.button("To assistant", on_click=self.abrir_asistente)
-        self.botones = [self.boton_rep, self.boton_fuz, self.boton_desc, self.boton_curl, self.boton_comp, self.boton_asistente]
+                ui.separator()
+                ui.item("To assistant", on_click=self.abrir_asistente)
+        # Se prenden/apagan juntos al elegir o borrar una fila
+        self.botones = [self.boton_desc, self.boton_action]
+        # Items que NO aplican a un frame de WebSocket (ver mostrar)
+        self.items_solo_http = [self.item_rep, self.item_fuz, self.item_curl]
         for boton in self.botones:
             boton.disable()
 
@@ -63,12 +68,6 @@ class Detalle:
             return
 
         f = self.fila
-        origen = f["origen"]
-        if f["modificada"]:
-            origen += ", modified by rule"
-        if f["editada"]:
-            origen += ", edited in Intercept"
-        self.titulo.text = f"#{f['id']}  [{origen}]  {f['metodo']} {f['url']}  ({f['fecha']})"
         self.caja_peticion.value = http_crudo.texto_peticion(f)
         self.caja_respuesta.value = http_crudo.texto_respuesta(f)
         self.tags.value = f["tags"]
@@ -77,15 +76,18 @@ class Detalle:
             boton.enable()
         # Un frame de WebSocket no es una petición HTTP: Repeater, Fuzzer, Discovery y
         # curl no aplican. Quedan Comparer (comparar dos frames) y el asistente.
-        if f["origen"] == "websocket":
-            for boton in (self.boton_rep, self.boton_fuz, self.boton_desc, self.boton_curl):
-                boton.disable()
+        es_ws = f["origen"] == "websocket"
+        self.boton_desc.set_enabled(not es_ws)
+        for item in self.items_solo_http:
+            if es_ws:
+                item.props("disable")
+            else:
+                item.props(remove="disable")
         self.boton_guardar.enable()
 
     def limpiar(self):
         """Vuelve al estado inicial, cuando se borró la petición que se estaba viendo."""
         self.fila = None
-        self.titulo.text = TITULO_VACIO
         self.caja_peticion.value = ""
         self.caja_respuesta.value = ""
         self.tags.value = ""
