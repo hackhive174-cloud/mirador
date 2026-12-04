@@ -15,11 +15,11 @@ from mirador.interfaz.inspector import Inspector
 
 
 class Intercept:
-    def __init__(self, interruptor, insignia, a_repeater, a_fuzzer, a_comparer):
-        """interruptor e insignia están en la barra de arriba, para verlos desde
-        cualquier pestaña: insignia es el numerito de peticiones frenadas.
+    def __init__(self, insignia, a_repeater, a_fuzzer, a_comparer):
+        """insignia es el numerito de peticiones frenadas: va en la barra de arriba
+        para verlo desde cualquier pestaña. El switch de Intercept, en cambio, vive en
+        la barra de ESTA pestaña, así solo se ve cuando estás parado en Intercept.
         a_repeater / a_fuzzer / a_comparer son las del menú Action."""
-        self.interruptor = interruptor
         self.insignia = insignia
         self.a_repeater = a_repeater
         self.a_fuzzer = a_fuzzer
@@ -31,13 +31,12 @@ class Intercept:
         self.original = ""   # texto de la elegida tal como llegó (para ver si la editaste)
         self.firma = None    # para no redibujar si nada cambió
 
-        interruptor.on_value_change(self.al_cambiar)
-
-        # Barra como la de Burp: Forward, Drop, Intercept is on/off, Action, comentario
+        # Barra como la de Burp: el switch de Intercept, Forward, Drop, Action, comentario.
+        # El on/off también se ve en el texto grande de abajo ("Intercept is on/off...").
         with ui.row().classes("w-full items-center gap-2"):
+            self.interruptor = ui.switch("Intercept", on_change=self.al_cambiar).props("color=orange")
             self.boton_forward = ui.button("Forward", on_click=lambda: self.decidir("soltar")).props("outline")
             self.boton_drop = ui.button("Drop", on_click=lambda: self.decidir("descartar")).props("outline")
-            self.boton_intercept = ui.button("Intercept is off", on_click=self.alternar)
             with ui.dropdown_button("Action", auto_close=True).props("outline") as self.boton_action:
                 ui.item("Send to Repeater", on_click=lambda: self.enviar(self.a_repeater))
                 ui.item("Send to Fuzzer", on_click=lambda: self.enviar(self.a_fuzzer))
@@ -94,22 +93,6 @@ class Intercept:
             db.cambiar_interceptar(con, evento.value)
         finally:
             con.close()
-        self.pintar_interruptor(evento.value)
-
-    def alternar(self):
-        # Cambiar el switch de arriba dispara al_cambiar, que lo anota en la base
-        self.interruptor.value = not self.interruptor.value
-
-    def pintar_interruptor(self, prendido):
-        if getattr(self, "pintado", None) == prendido:
-            return  # se llama en cada refresco: solo se repinta si cambió
-        self.pintado = prendido
-        if prendido:
-            self.boton_intercept.text = "Intercept is on"
-            self.boton_intercept.props("color=primary unelevated", remove="outline color")
-        else:
-            self.boton_intercept.text = "Intercept is off"
-            self.boton_intercept.props("outline color=grey", remove="unelevated color")
 
     # ----- Petición en pantalla -----
 
@@ -296,10 +279,9 @@ class Intercept:
         finally:
             con.close()
 
-        # El interruptor sigue a la base: el motor lo apaga al arrancar
+        # El switch sigue a la base: el motor lo apaga al arrancar
         if self.interruptor.value != prendido:
             self.interruptor.value = prendido
-        self.pintar_interruptor(prendido)
         # El Inspector sigue lo que vas editando en Raw (un frame de WS no es HTTP:
         # queda vacío). Solo se redibuja si cambió.
         self.inspector.mostrar("" if self.es_ws else self.caja.value)
