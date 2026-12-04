@@ -214,7 +214,7 @@ class Historial:
             return "Empty scope: add an include rule in the Scope tab"
         nombre = "starred" if self.solo_marcadas.value else "requests"
         lugar = " in scope" if self.solo_scope.value else ""
-        return f"{cantidad} {nombre}{lugar} (max. {MAXIMO_FILAS})"
+        return f"{cantidad} {nombre}{lugar} (max. {MAXIMO_FILAS}) · WebSocket frames → WebSockets history"
 
     def refrescar(self):
         solo_marcadas = self.solo_marcadas.value
@@ -233,6 +233,9 @@ class Historial:
         self.contador.text = self.texto_contador(len(filas), preparadas)
 
         # Si no hay filas nuevas, respuestas nuevas ni marcas nuevas, no tocamos nada
+        # HTTP history solo muestra HTTP: los frames WebSocket van en su propia sub-pestaña
+        filas = [f for f in filas if f["origen"] != "websocket"]
+
         firma = tuple((f["id"], f["status"], f["marcada"], f["intercepto"], f["editada"], f["tags"]) for f in filas)
         if firma == self.firma:
             return

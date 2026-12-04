@@ -21,13 +21,14 @@ from mirador.interfaz.panel_scope import PanelScope
 from mirador.interfaz.reglas import Reglas
 from mirador.interfaz.repetidor import Repetidor
 from mirador.interfaz.sitemap import Sitemap
+from mirador.interfaz.ws_historial import WsHistorial
 
 # Pestañas de arriba, en el orden de Burp. Las que tienen sub-pestañas muestran una
 # 2ª fila (como Target y Proxy en Burp). Cada sub-pestaña (o pestaña suelta) es un panel.
 GRUPOS = [
     ("target", "Target", [("sitemap", "Site map"), ("scope", "Scope")]),
     ("proxy", "Proxy", [("intercept", "Intercept"), ("historial", "HTTP history"),
-                        ("opciones", "Options")]),
+                        ("ws-historial", "WebSockets history"), ("opciones", "Options")]),
     ("fuzzer", "Fuzzer", []),
     ("repeater", "Repeater", []),
     ("decoder", "Decoder", []),
@@ -146,6 +147,8 @@ def pagina():
                                         al_guardar=lambda: partes["historial"].refrescar())
         with ui.tab_panel("intercept"):
             Intercept(interruptor, insignia, a_repeater, a_fuzzer, a_comparer)
+        with ui.tab_panel("ws-historial"):
+            partes["ws-historial"] = WsHistorial()
         with ui.tab_panel("opciones"):
             # Como Proxy > Options en Burp: ahí vive "Match and replace"
             # (ej: cambiar siempre el valor de una cookie)

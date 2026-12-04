@@ -33,6 +33,13 @@ class Intercept:
 
         interruptor.on_value_change(self.al_cambiar)
 
+        # Sub-tabs HTTP / WebSockets: se auto-seleccionan según lo que está frenado,
+        # igual que en Burp Suite (mismo switch de on/off para ambos).
+        with ui.tabs().props("dense align=left no-caps").classes("text-sm") as self.tabs_tipo:
+            self.tab_http = ui.tab("HTTP")
+            self.tab_ws   = ui.tab("WebSockets")
+        self.tabs_tipo.set_value(self.tab_http)
+
         # Barra como la de Burp: Forward, Drop, Action, comentario. El on/off se lee en el
         # texto grande de abajo ("Intercept is on/off...") y en el switch de arriba.
         with ui.row().classes("w-full items-center gap-2"):
@@ -120,6 +127,7 @@ class Intercept:
             self.pintar_pretty()
             return
         self.es_ws = self.fila["origen"] == "websocket"
+        self.tabs_tipo.set_value(self.tab_ws if self.es_ws else self.tab_http)
         if self.es_ws:
             self.mostrar_frame_ws()
             return
