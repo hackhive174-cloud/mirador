@@ -7,6 +7,10 @@ Referencia de funcionalidades: documentación oficial de Burp
 (https://portswigger.net/burp/documentation/desktop) — se consulta por módulo
 al especificar cada fase.
 
+> Este archivo es el **plan de producto** (qué y por qué). Las reglas operativas de
+> *cómo* trabajar en el repo (comandos, convenciones de diseño, idioma, git) viven en
+> [CLAUDE.md](CLAUDE.md).
+
 ---
 
 ## Arquitectura (ya decidida, no se discute)
@@ -21,18 +25,12 @@ al especificar cada fase.
 
 ---
 
-## Reglas de trabajo para Claude Code (obligatorias)
+## Reglas de trabajo
 
-- **Una fase/función por vez, en orden.** Al terminar cada una: tests en verde,
-  explicación en español simple, `PRUEBAS.md` actualizado con los pasos exactos,
-  y **PARAR** hasta el "siguiente".
-- Lo que **toca el motor**: antes de programar, explicar qué cambia y cómo no
-  rompe la captura, el guardado ni el Intercept.
-- **No reconstruir** lo que ya anda (ver "Estado actual").
-- **No borrar** `datos/mirador.db`. Hacer un backup antes de cualquier borrado masivo.
-- Commits de git permitidos y recomendados (ver Fase 0).
-- Código simple y comentado en español. Primero que funcione.
-- Si algo queda dudoso, anotarlo en `PRUEBAS.md`, no inventar.
+Las reglas operativas (una fase por vez, no tocar lo que anda, flujo de git, idioma,
+convenciones de diseño SOLID, seguridad) están en [CLAUDE.md](CLAUDE.md). Resumen:
+una fase/función por vez con tests en verde y `PRUEBAS.md` actualizado; no reconstruir
+lo que ya anda; lo que toca el motor se explica antes; código simple y comentado en español.
 
 ---
 
