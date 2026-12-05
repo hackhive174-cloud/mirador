@@ -38,19 +38,64 @@ al especificar cada fase.
 
 ## Estado actual (YA IMPLEMENTADO — no rehacer)
 
-- Estructura del proyecto, `mirador.bat` de arranque.
-- Motor/proxy que intercepta y guarda en SQLite.
-- Historial en vivo (tabla que se actualiza sola), con filtro de texto.
-- Detalle petición/respuesta lado a lado.
-- Repeater (editar y reenviar, con tiempos).
-- Fuzzer / Intruder — **solo una posición** (estilo sniper básico).
-- Resaltado de fila seleccionada.
-- Columna **Origen** (proxy / repeater / fuzzer).
-- **Copiar como curl** (para Git Bash).
-- **Marcar ★** peticiones + filtro "Solo marcadas".
-- **Scope** — filtro de vista por dominio (incluye subdominios).
-- **Borrar** historial (fila suelta + "Limpiar todo", con confirmación).
-- **Intercept** — pausar, soltar (forward), descartar (drop). **No edita** la petición.
+### Infraestructura
+- Estructura del proyecto, `mirador.bat` de arranque (motor + interfaz).
+- Motor/proxy (mitmproxy) que intercepta HTTP/HTTPS y guarda en SQLite.
+- Git con `.gitignore` para `.venv-*/`, `datos/`, perfiles.
+
+### Proxy
+- **HTTP history** — tabla en vivo con filtro de texto, resaltado de fila seleccionada,
+  columna Origen (proxy / repeater / fuzzer / discovery), marcar ★, filtro "Solo marcadas",
+  "Solo scope", exportar revisión (JSON y .txt), borrar fila o todo.
+- **HTTP history** — solo muestra peticiones HTTP; los frames WebSocket van en su propia
+  sub-pestaña (como Burp).
+- **WebSockets history** — sub-pestaña de Proxy; muestra solo frames WS (WS→ / WS←);
+  clic en fila muestra el contenido del frame abajo.
+- **Detalle** petición/respuesta lado a lado. Inspector para editar parámetros, cookies,
+  headers. Acciones: Send to Repeater, Send to Fuzzer, Send to Comparer, Copy URL, notas y tags.
+- **Intercept** — pausar/soltar (Forward)/descartar (Drop). **Sí edita** la petición
+  (método, URL, headers, body) antes de soltarla. Sub-tabs **HTTP** y **WebSockets** que
+  se auto-seleccionan según lo que está frenado. Botón **"Intercept is on/off"** estilo
+  Burp (naranja/gris) en el action bar — reemplaza al switch externo. Vista Pretty (con
+  colores) + Raw (editable). **Inspector** integrado (editar por categoría → reescribe Raw).
+  Acción "Undo my edits". Comentario por petición. Soporte completo de frames WebSocket
+  (editar contenido, Forward/Drop).
+- **Options** — Match & Replace: reglas que modifican automáticamente peticiones que pasan
+  (header, body, URL). Se guardan en la base. Activar/desactivar con interruptor.
+
+### Target
+- **Sitemap** — árbol de rutas por host con lo capturado; respeta "Solo scope".
+- **Scope** — reglas explícitas de incluir/excluir con regex; aviso al enviar fuera de scope
+  desde Repeater/Fuzzer.
+
+### Repeater
+- Editar y reenviar peticiones (método, URL, headers, body). Tiempos. Historial de envíos.
+  Inspector. Send to Fuzzer / Comparer.
+
+### Fuzzer (Intruder)
+- Marcar posiciones con `§valor§`. Modos: sniper, battering ram, pitchfork, cluster bomb.
+  Tabla de resultados. Aviso fuera de scope.
+
+### Decoder
+- Codificar/decodificar base64, URL, hex, JWT (ida y vuelta).
+
+### Comparer
+- Diff lado a lado de dos textos (petición o respuesta). Resaltado de líneas y caracteres
+  cambiados. Cargar por número `#` del historial. **Cargar desde archivo** (ícono carpeta,
+  file picker puro en JS, sin roundtrip WebSocket). Recibe texto directo desde Intercept,
+  Repeater, Fuzzer, Detalle del historial.
+
+### Discovery
+- Sub-pestaña **Discover** — prueba `URL base + palabra` por cada línea de una wordlist
+  (incluida `common.txt`). Recursión en directorios, profundidad máxima. Solo guarda
+  hallazgos (origen `discovery`). Aviso fuera de scope.
+- Sub-pestaña **Git Exposed** — dado que `/.git/` está expuesto, descarga y parsea objetos
+  git (commits, trees, blobs) con `dulwich` (sin instalar git). Vista de **Commits**,
+  **Files** (árbol del commit elegido), **Diff** (unidiff vs parent), **Scan** (detecta
+  secretos en blobs: contraseñas, API keys, tokens). Todo adentro de mirador, sin consola.
+
+### Notas/tags
+- Cada petición puede llevar una nota y tags (se ven en el historial, se exportan).
 
 ---
 
@@ -75,57 +120,38 @@ Objetivo: tener red de seguridad antes de seguir agregando.
 
 ## Fases de desarrollo (cada una termina con tests en verde)
 
-### Fase 1 — Match & Replace  *(toca el motor)*
-Reglas que modifican automáticamente las peticiones que pasan (header / body / URL):
-qué busca, por qué lo reemplaza. Agregar, activar/desactivar con interruptor.
-Se guardan en la base. Ej.: cambiar User-Agent.
-✅ "Agrego una regla que cambia un header y el objetivo local recibe el valor nuevo."
+### Fase 1 — Match & Replace  *(toca el motor)*  ✅ COMPLETA
+Reglas que modifican automáticamente las peticiones que pasan (header / body / URL).
+Se guardan en la base. Activar/desactivar con interruptor. → Proxy > Options.
 
-### Fase 2 — Intercept: editar  *(mejora de lo existente, toca el motor)*
-Sumar al Intercept actual la posibilidad de **editar** la petición frenada antes
-de soltarla (hoy solo soltar/descartar).
-✅ "Intercepto, cambio un header, y el objetivo recibe el header modificado."
+### Fase 2 — Intercept: editar  *(mejora de lo existente, toca el motor)*  ✅ COMPLETA
+Editar la petición frenada (método, URL, headers, body) antes de soltarla.
+Pretty/Raw, Inspector integrado, soporte WebSocket, botón on/off estilo Burp.
 
-### Fase 3 — Scope incluir/excluir + Sitemap
-- Scope: reglas explícitas de incluir/excluir (hoy es solo filtro de vista).
-- Sitemap: árbol de rutas por host con lo capturado. Respeta "Solo scope".
-Ref: Burp docs → Target / Scope.
-✅ "Defino incluir ejemplo.com y excluir /static; el sitemap muestra el árbol correcto."
+### Fase 3 — Scope incluir/excluir + Sitemap  ✅ COMPLETA
+Reglas explícitas de incluir/excluir con regex. Sitemap con árbol de rutas por host.
 
-### Fase 4 — Decoder / Comparer
-- Decoder: codificar/decodificar base64, URL, hex, JWT (en los dos sentidos).
-- Comparer: elegir dos peticiones o respuestas y ver el diff resaltado.
-Ref: Burp docs → Decoder, Comparer.
-✅ "Decodifico un JWT y veo su contenido; comparo dos respuestas y veo las diferencias."
+### Fase 4 — Decoder / Comparer  ✅ COMPLETA
+Decoder: base64, URL, hex, JWT. Comparer: diff resaltado, carga por número o desde archivo.
 
-### Fase 5 — Intruder completo  *(mejora del Fuzzer actual)*
-- Marcar **varias** posiciones de payload (`§valor§`).
-- Modos: **sniper, battering ram, pitchfork, cluster bomb**.
-- Límite de velocidad (peticiones por segundo).
-Ref: Burp docs → Intruder → attack types.
-✅ "Corro un cluster bomb con 2 posiciones y veo la grilla de resultados."
+### Fase 5 — Intruder completo  *(mejora del Fuzzer actual)*  ✅ COMPLETA
+Varias posiciones (`§valor§`). Modos: sniper, battering ram, pitchfork, cluster bomb.
 
 ### Fase 6 — "Mejorado" (lo que Burp no tiene)
-- **Exportar una petición al asistente de bug bounty de HackerOne** (proyecto propio).
-- **Importar el scope de un programa de HackerOne.**
-- **Notas / tags** por petición.
-- **Aviso al enviar fuera de scope** desde Repeater/Fuzzer (seguridad).
-- **Exportar la revisión** (todas o solo ★) a JSON y a .txt legible, como evidencia.
-- **WebSockets**: cada frame del chat (ida `WS→` y vuelta `WS←`) aparece en el Historial con
-  su contenido y se puede mandar al Comparer. Con **Interceptar** prendido (el mismo
-  interruptor que las peticiones HTTP) los frames también se frenan: se edita el contenido en
-  la pestaña Intercept y se suelta (**Forward**) o se descarta (**Drop**, no llega al otro
-  lado). Burp solo lo tiene en la edición paga.
+- ✅ **Notas / tags** por petición.
+- ✅ **Aviso al enviar fuera de scope** desde Repeater/Fuzzer.
+- ✅ **Exportar la revisión** (todas o solo ★) a JSON y a .txt legible.
+- ✅ **WebSockets**: frames en su propia sub-pestaña "WebSockets history" (Proxy).
+  Con Intercept prendido los frames se frenan, editan, sueltan o descartan. Sub-tabs
+  HTTP/WebSockets en Intercept. Burp solo lo tiene en la edición paga.
+- ⬜ **Exportar al asistente de bug bounty de HackerOne** (pendiente).
+- ⬜ **Importar scope de un programa de HackerOne** (pendiente).
 
-### Fase 7 — Discovery (estilo feroxbuster)
-- Pestaña **Discovery**: prueba `URL base + palabra` por cada palabra de una wordlist.
-- Wordlist incluida: `mirador/listas/common.txt` (SecLists, MIT). También propia (pegar/cargar).
-- Códigos que cuentan como hallazgo, en paralelo, máx. por segundo.
-- **Recursión** en directorios (`/admin` → `/admin/`), con profundidad máxima; no entra a
-  directorios fuera de scope.
-- Solo se guardan los hallazgos (origen `discovery`): aparecen en Historial y Sitemap.
-- Pendiente para más adelante: extensiones (`-x`), auto-filtro de falsos 404 (wildcard).
-✅ "Corro Discovery contra el objetivo y encuentra `/panel` y, por recursión, `/panel/config`."
+### Fase 7 — Discovery  ✅ COMPLETA
+Sub-pestaña **Discover**: wordlisting con `common.txt` (y wordlist propia), recursión,
+códigos configurables, paralelo, aviso fuera de scope.
+Sub-pestaña **Git Exposed** (extensión de Fase 7): dump de `.git/` expuesto con `dulwich`,
+navegación de commits/files/diff/scan de secretos — sin consola git externa.
 
 ---
 
@@ -139,8 +165,7 @@ Ref: Burp docs → Intruder → attack types.
 
 ## Decisiones abiertas (confirmar antes de empezar)
 
-- WebSockets: **captura e Intercept implementados** (ver, frenar, editar, descartar frames
-  con el mismo interruptor). Nota: si dejás Interceptar prendido, los frames del chat se
-  frenan de a uno y hay que soltarlos a mano.
-- ¿`mirador` se mueve a un repo/carpeta fuera de OneDrive? **Recomendado SÍ.**
-- Match & Replace: ¿ya lo terminó Claude Code? Si sí, la Fase 1 es solo verificar.
+- ⬜ ¿`mirador` se mueve a un repo/carpeta fuera de OneDrive? **Recomendado SÍ.**
+- ⬜ Exportar al asistente de HackerOne / importar scope (Fase 6 pendiente).
+
+*(Decisiones resueltas: WebSockets captura + Intercept ✅; Match & Replace ✅; Fases 1–5 y 7 completas.)*

@@ -124,6 +124,22 @@ class Comparer:
                         numero = ui.number(f"# for {lado}", min=1, step=1, format="%d").classes("w-28")
                         que = ui.select(QUE, value="respuesta", label="What").classes("w-36")
                         ui.button("Load", on_click=lambda l=lado: self.cargar_por_numero(l)).props("flat")
+                        uid = lado.lower()
+                        # El input y el botón viven en JS puro para que el navegador
+                        # no bloquee el file picker (el roundtrip WebSocket rompe el user gesture)
+                        ui.html(f'''
+<input type="file" id="fi-{uid}" style="display:none" accept="*/*"
+  onchange="var f=this.files[0];if(!f)return;var r=new FileReader();
+    r.onload=function(e){{emitEvent('file_{uid}',{{n:f.name,c:e.target.result}})}};
+    r.readAsText(f);this.value=''">
+<button onclick="document.getElementById('fi-{uid}').click()"
+  class="q-btn q-btn--flat q-btn--round q-btn--actionable q-focusable q-hoverable"
+  title="Load from file" style="color:#9e9e9e;padding:7px">
+  <span class="q-btn__content items-center justify-center row">
+    <i class="material-icons" style="font-size:1.5em">folder_open</i>
+  </span>
+</button>''', sanitize=False)
+                        ui.on(f'file_{uid}', lambda e, l=lado: self._cargar_archivo_js(e.args, l))
                     caja = caja_texto(lado, filas=10)
                     self.lados[lado] = {"numero": numero, "que": que, "caja": caja}
 
@@ -132,6 +148,13 @@ class Comparer:
             ui.button("Swap A and B", on_click=self.intercambiar).props("flat")
             self.resumen = ui.label("")
         self.resultado = ui.html("", sanitize=False).classes("w-full")
+
+    def _cargar_archivo_js(self, args, lado):
+        nombre = args.get("n", "file") if isinstance(args, dict) else "file"
+        contenido = args.get("c", "") if isinstance(args, dict) else ""
+        self.lados[lado]["caja"].value = contenido
+        self.resultado.set_content("")
+        self.resumen.text = f"{lado} loaded from '{nombre}'. Load the other side and click Compare."
 
     def cargar_por_numero(self, lado):
         partes = self.lados[lado]
