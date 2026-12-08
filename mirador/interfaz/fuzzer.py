@@ -112,6 +112,28 @@ def marcar(texto, clave):
     return cabeza + separador + body
 
 
+def insertar_marcas(texto, start, end):
+    """Add §: envuelve con §…§ el rango [start, end) del texto (la selección del usuario
+    en la caja de la request). Si la selección está vacía o es inválida, devuelve el
+    texto sin tocar. Los offsets vienen del textarea del navegador."""
+    texto = texto or ""
+    if start is None or end is None:
+        return texto
+    start = max(0, min(int(start), len(texto)))
+    end = max(0, min(int(end), len(texto)))
+    if start >= end:
+        return texto
+    return texto[:start] + MARCA + texto[start:end] + MARCA + texto[end:]
+
+
+def marcar_todos(texto):
+    """Auto §: marca de una todos los parámetros detectados (valores de la URL, del
+    body de formulario y del JSON de primer nivel). Las marcas que ya había se mantienen."""
+    for clave in detectar_parametros(texto):
+        texto = marcar(texto, clave)
+    return texto
+
+
 # ---------- Interfaz ----------
 
 class Fuzzer:
@@ -120,36 +142,29 @@ class Fuzzer:
         self.detener = False
         self.respuestas = {}  # n -> texto de la respuesta, para verla al clickear
 
-        ui.label(
-            f"1) Load a request  2) Mark one or more positions (button, or by hand with {MARCA}value{MARCA})  "
-            "3) Pick the attack type and add payloads  4) Start"
-        ).classes("text-sm text-gray-500")
+        # Barra de arriba: sub-pestañas (como Burp: Positions / Payloads / Options) y,
+        # a la derecha, los botones del ataque (Start attack / Stop) + el progreso.
+        with ui.row().classes("w-full items-center justify-between no-wrap"):
+            with ui.tabs().props("dense align=left no-caps").classes("text-sm") as subtabs:
+                tab_pos = ui.tab("Positions")
+                tab_pay = ui.tab("Payloads")
+                tab_opt = ui.tab("Options")
+            with ui.row().classes("items-center gap-2 flex-none"):
+                self.progreso = ui.label("").classes("text-sm text-gray-600")
+                self.boton_detener = ui.button("Stop", on_click=self.pedir_detener).props("flat")
+                self.boton_detener.disable()
+                self.boton_iniciar = ui.button("Start attack", on_click=self.iniciar).props("color=orange")
 
-        with ui.grid(columns=2).classes("w-full"):
-            with ui.column().classes("w-full"):
-                self.caja_plantilla = caja_texto("Request (template)", filas=16)
-                with ui.row().classes("w-full items-center"):
-                    self.selector = ui.select({}, label="Mark parameter", on_change=self.al_elegir_parametro).classes("w-56")
-                    ui.button("Detect", on_click=self.actualizar_parametros).props("flat")
-                    ui.button("Clear marks", on_click=self.limpiar_marcas).props("flat")
-                    self.marcas = ui.label("").classes("text-sm text-gray-600")
-            with ui.column().classes("w-full"):
-                with ui.row().classes("w-full items-center"):
-                    self.modo = ui.select(intruder.MODOS, value="sniper", label="Attack type",
-                                          on_change=self.al_cambiar_modo).classes("w-48")
-                    self.ayuda_modo = ui.label("").classes("text-sm text-gray-500")
-                self.caja_valores = caja_texto("Payloads (one per line)", filas=10)
-                self.caja_valores2 = caja_texto("Payloads for position 2 (one per line)", filas=10)
-                self.caja_valores2.set_visibility(False)
-                with ui.row().classes("items-center"):
-                    self.codificar = ui.checkbox("URL-encode payloads", value=True)
-                    self.rps = ui.number("Max per second (0 = no limit)", value=0, min=0, step=1).classes("w-56")
-                with ui.row().classes("items-center"):
-                    self.boton_iniciar = ui.button("Start", on_click=self.iniciar).props("color=orange")
-                    self.boton_detener = ui.button("Stop", on_click=self.pedir_detener).props("flat")
-                    self.boton_detener.disable()
-                    self.progreso = ui.label("")
+        with ui.tab_panels(subtabs, value=tab_pos).classes("w-full"):
+            with ui.tab_panel(tab_pos).classes("p-0"):
+                self._panel_positions()
+            with ui.tab_panel(tab_pay).classes("p-0"):
+                self._panel_payloads()
+            with ui.tab_panel(tab_opt).classes("p-0"):
+                ui.label("Coming soon: Grep - Match / Extract, redirections, etc.").classes(
+                    "text-sm text-gray-500 p-2")
 
+        # ----- Resultados (siempre visibles, abajo) -----
         self.tabla = ui.table(
             columns=COLUMNAS, rows=[], row_key="n",
             pagination={"rowsPerPage": 25, "sortBy": "n"},
@@ -162,27 +177,76 @@ class Fuzzer:
             self.dialogo_caja = caja_texto(editable=False, filas=28)
             ui.button("Close", on_click=self.dialogo.close)
 
-        self.caja_plantilla.on_value_change(self.contar_marcas)
         self.al_cambiar_modo()
 
+    # ----- Sub-pestaña Positions (marcar posiciones estilo Burp) -----
+
+    def _panel_positions(self):
+        with ui.column().classes("w-full gap-1 p-2"):
+            with ui.row().classes("w-full items-center gap-2"):
+                self.modo = ui.select(intruder.MODOS, value="sniper", label="Attack type",
+                                      on_change=self.al_cambiar_modo).classes("w-56")
+                self.ayuda_modo = ui.label("").classes("text-sm text-gray-500")
+            ui.label("Payload Positions").classes("text-sm font-bold text-orange-700")
+            ui.label(f"Select text in the request and click Add {MARCA} to mark a position. "
+                     f"Clear {MARCA} removes them; Auto {MARCA} marks the usual parameters.").classes(
+                "text-xs text-gray-500")
+            with ui.row().classes("w-full no-wrap items-start gap-2"):
+                self.caja_plantilla = caja_texto("Request (template)", filas=18)
+                self.caja_plantilla.classes("plantilla-intruder grow")
+                with ui.column().classes("flex-none w-24 gap-1"):
+                    ui.button(f"Add {MARCA}", on_click=self.add_marca).props("outline size=sm").classes("w-full")
+                    ui.button(f"Clear {MARCA}", on_click=self.limpiar_marcas).props("outline size=sm").classes("w-full")
+                    ui.button(f"Auto {MARCA}", on_click=self.auto_marcar).props("outline size=sm").classes("w-full")
+                    ui.button("Refresh", on_click=self.refrescar).props("outline size=sm").classes("w-full")
+                    self.marcas = ui.label("").classes("text-xs text-gray-600 pt-1")
+            self.caja_plantilla.on_value_change(self.contar_marcas)
+
+    # ----- Sub-pestaña Payloads -----
+
+    def _panel_payloads(self):
+        with ui.column().classes("w-full gap-2 p-2"):
+            ui.label("Payloads").classes("text-sm font-bold text-orange-700")
+            self.caja_valores = caja_texto("Payloads (one per line)", filas=10)
+            self.caja_valores2 = caja_texto("Payloads for position 2 (one per line)", filas=10)
+            self.caja_valores2.set_visibility(False)
+            with ui.row().classes("items-center gap-4"):
+                self.codificar = ui.checkbox("URL-encode payloads", value=True)
+                self.rps = ui.number("Max per second (0 = no limit)", value=0, min=0, step=1).classes("w-56")
+
+    # ----- Acciones de Positions -----
+
     def cargar(self, texto):
-        """Recibe una petición desde el Historial."""
+        """Recibe una petición desde el Historial o el detalle."""
         self.caja_plantilla.value = texto
-        self.actualizar_parametros()
         self.contar_marcas()
 
-    def actualizar_parametros(self):
-        opciones = detectar_parametros(self.caja_plantilla.value or "")
-        self.selector.set_options(opciones, value=None)
-        if not opciones:
-            ui.notify(f"No parameters found. You can mark the position by hand with {MARCA}value{MARCA}.")
-
-    def al_elegir_parametro(self, evento):
-        if not evento.value:
+    async def add_marca(self):
+        """Add §: envuelve con § el texto que el usuario seleccionó en la request (como Burp).
+        Lee la selección del textarea del navegador (selectionStart/End)."""
+        sel = await ui.run_javascript(
+            "const t=document.querySelector('.plantilla-intruder textarea');"
+            "return t ? {s:t.selectionStart, e:t.selectionEnd, v:t.value} : null;",
+            timeout=3.0)
+        if not sel or sel.get("s") is None or sel["s"] == sel["e"]:
+            ui.notify(f"Select the text to mark, then click Add {MARCA}.", type="warning")
             return
-        self.caja_plantilla.value = marcar(self.caja_plantilla.value, evento.value)
-        # En JSON no conviene URL-encodear; en URL y formularios sí
-        self.codificar.value = not evento.value.startswith("json:")
+        base = sel.get("v") or (self.caja_plantilla.value or "")
+        self.caja_plantilla.value = insertar_marcas(base, sel["s"], sel["e"])
+        self.contar_marcas()
+
+    def auto_marcar(self):
+        """Auto §: marca de una todos los parámetros detectados (URL, formulario, JSON)."""
+        texto = self.caja_plantilla.value or ""
+        nuevo = marcar_todos(texto)
+        if nuevo == texto:
+            ui.notify("No parameters detected to auto-mark.", type="warning")
+            return
+        self.caja_plantilla.value = nuevo
+        self.contar_marcas()
+
+    def refrescar(self):
+        """Refresh: vuelve a contar las posiciones del texto actual."""
         self.contar_marcas()
 
     def limpiar_marcas(self):

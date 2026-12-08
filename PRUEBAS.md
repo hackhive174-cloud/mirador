@@ -1245,6 +1245,28 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
 
 ---
 
+## Intruder estilo Burp — Positions (Fase A)
+
+**Qué cambió** (solo interfaz; `mirador/interfaz/fuzzer.py`)
+- El Intruder ahora tiene **sub-pestañas** como Burp: **Positions / Payloads / Options**, y el
+  botón **Start attack** arriba a la derecha (con **Stop** y el progreso al lado).
+- En **Positions**, al costado del request hay una **botonera estilo Burp**:
+  - **Add §**: seleccionás texto en la request y lo marca como posición (`§…§`). Se pueden sumar varias.
+  - **Clear §**: saca todas las marcas.
+  - **Auto §**: marca de una todos los parámetros detectados (URL, formulario, JSON).
+  - **Refresh**: recuenta las posiciones.
+- Debajo de la botonera se ve el contador: "N position(s)".
+
+**Cómo probar**
+1. En el Historial, **Send to Intruder** una petición (ej. `GET /image?filename=16.jpg`).
+2. En **Positions**, seleccioná `16.jpg` con el mouse y tocá **Add §** → queda `filename=§16.jpg§`.
+3. Probá **Auto §** en una petición con varios parámetros → los marca todos.
+4. **Clear §** → se van todas las marcas. **Refresh** → recuenta.
+5. Pasá a **Payloads**, cargá valores, elegí el modo y **Start attack** → la tabla de resultados
+   aparece abajo igual que antes.
+
+---
+
 ## Resumen: qué probar en cada fase
 
 Cada fase tiene su sección arriba con los pasos exactos. En orden:
