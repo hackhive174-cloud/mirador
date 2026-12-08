@@ -166,8 +166,7 @@ class Fuzzer:
             with ui.tab_panel(tab_pay).classes("p-0"):
                 self._panel_payloads()
             with ui.tab_panel(tab_opt).classes("p-0"):
-                ui.label("Coming soon: Grep - Match / Extract, redirections, etc.").classes(
-                    "text-sm text-gray-500 p-2")
+                self._panel_options()
 
         # ----- Resultados (siempre visibles, abajo) -----
         self.tabla = ui.table(
@@ -250,6 +249,22 @@ class Fuzzer:
             with ui.row().classes("items-center gap-4"):
                 self.codificar = ui.checkbox("URL-encode payloads", value=True)
                 self.rps = ui.number("Max per second (0 = no limit)", value=0, min=0, step=1).classes("w-56")
+
+    # ----- Sub-pestaña Options (Grep - Match / Extract, estilo Burp) -----
+
+    def _panel_options(self):
+        with ui.column().classes("w-full gap-2 p-2"):
+            with ui.row().classes("w-full items-center gap-3"):
+                ui.label("Grep - Match").classes("text-sm font-bold text-orange-700")
+                self.chk_sensible = ui.checkbox("Case sensitive", value=False)
+            ui.label("Flag responses that contain these strings (one per line). Each one adds a "
+                     "✓/✗ column in the results.").classes("text-xs text-gray-500")
+            self.caja_match = caja_texto("Match strings (one per line)", filas=5)
+            ui.label("Grep - Extract").classes("text-sm font-bold text-orange-700 pt-2")
+            ui.label("Extract text from each response with a regex (one per line). Shows the first "
+                     "capture group, or the whole match. Each one adds a column.").classes(
+                "text-xs text-gray-500")
+            self.caja_extract = caja_texto("Extract regexes (one per line)", filas=5)
 
     def _boton_cargar_archivo(self):
         """Botón "Load from file" con file picker en JS puro (sin roundtrip WebSocket, igual
@@ -470,6 +485,18 @@ class Fuzzer:
             ui.notify(str(error), type="warning")
             return
 
+        # Grep - Match / Extract (Options): se arman columnas dinámicas, una por término/regex.
+        terminos = [t for t in (self.caja_match.value or "").splitlines() if t.strip()]
+        patrones = [p for p in (self.caja_extract.value or "").splitlines() if p.strip()]
+        sensible = self.chk_sensible.value
+        columnas = list(COLUMNAS)
+        for i, t in enumerate(terminos):
+            columnas.append({"name": f"m{i}", "label": f"Match: {t[:20]}", "field": f"m{i}", "align": "center"})
+        for i, p in enumerate(patrones):
+            columnas.append({"name": f"x{i}", "label": f"Extract: {p[:20]}", "field": f"x{i}",
+                             "align": "left", "classes": "ellipsis", "style": "max-width: 220px"})
+        self.tabla.columns = columnas
+
         self.corriendo, self.detener = True, False
         self.boton_iniciar.disable()
         self.boton_detener.enable()
@@ -497,6 +524,13 @@ class Fuzzer:
                     fila = {"n": n, "posicion": posicion, "valor": etiqueta,
                             "status": r["status"], "largo": r["largo"], "milis": r["milis"]}
                     self.respuestas[n] = r["texto"]
+                    # Grep sobre la respuesta: llena las columnas dinámicas
+                    coincidencias = intruder.grep_match(r["texto"], terminos, sensible)
+                    extraidos = intruder.grep_extract(r["texto"], patrones)
+                    for i, t in enumerate(terminos):
+                        fila[f"m{i}"] = "✓" if coincidencias.get(t) else ""
+                    for i, p in enumerate(patrones):
+                        fila[f"x{i}"] = extraidos.get(p, "")
                 self.tabla.rows.append(fila)
                 self.tabla.update()
 

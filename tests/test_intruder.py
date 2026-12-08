@@ -140,5 +140,35 @@ class TestEstimarPeticiones(unittest.TestCase):
         self.assertEqual(intruder.estimar_peticiones("pitchfork", 2, [["a", "b"]]), 0)
 
 
+class TestGrepMatch(unittest.TestCase):
+    def test_marca_los_que_contienen_el_termino(self):
+        r = intruder.grep_match("HTTP 200\n\nWelcome admin", ["Welcome", "error"])
+        self.assertEqual(r, {"Welcome": True, "error": False})
+
+    def test_por_defecto_ignora_mayusculas(self):
+        self.assertTrue(intruder.grep_match("WELCOME", ["welcome"])["welcome"])
+
+    def test_sensible_a_mayusculas(self):
+        self.assertFalse(intruder.grep_match("WELCOME", ["welcome"], sensible=True)["welcome"])
+
+    def test_ignora_terminos_vacios(self):
+        self.assertEqual(intruder.grep_match("hola", ["", "  x"]), {"  x": False})
+
+
+class TestGrepExtract(unittest.TestCase):
+    def test_primer_grupo_capturado(self):
+        r = intruder.grep_extract('{"csrf": "a1b2c3"}', [r'"csrf":\s*"([^"]+)"'])
+        self.assertEqual(r[r'"csrf":\s*"([^"]+)"'], "a1b2c3")
+
+    def test_match_entero_si_no_hay_grupo(self):
+        self.assertEqual(intruder.grep_extract("id=42 end", [r"id=\d+"])[r"id=\d+"], "id=42")
+
+    def test_sin_match_vacio(self):
+        self.assertEqual(intruder.grep_extract("nada", [r"id=(\d+)"])[r"id=(\d+)"], "")
+
+    def test_regex_invalida_avisa(self):
+        self.assertEqual(intruder.grep_extract("x", ["("])["("], "(bad regex)")
+
+
 if __name__ == "__main__":
     unittest.main()

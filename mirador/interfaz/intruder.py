@@ -6,6 +6,7 @@
 # cada § por su valor. La fila 0 siempre es la original (los valores que estaban).
 
 import itertools
+import re
 
 MARCA = "§"
 
@@ -139,6 +140,43 @@ def generar_numeros(desde, hasta, paso):
         if len(valores) >= MAXIMO_ENVIOS:
             break
     return valores
+
+
+def grep_match(texto, terminos, sensible=False):
+    """Grep - Match de Burp: para cada término devuelve True si aparece en la respuesta.
+    Por defecto no distingue mayúsculas/minúsculas."""
+    base = texto or ""
+    if not sensible:
+        base = base.lower()
+    salida = {}
+    for termino in terminos:
+        if not termino:
+            continue
+        aguja = termino if sensible else termino.lower()
+        salida[termino] = aguja in base
+    return salida
+
+
+def grep_extract(texto, patrones):
+    """Grep - Extract de Burp: para cada regex devuelve el primer grupo capturado (o el match
+    entero si la regex no tiene grupos), "" si no matchea, o "(bad regex)" si la regex está mal."""
+    texto = texto or ""
+    salida = {}
+    for patron in patrones:
+        if not patron:
+            continue
+        try:
+            encontrado = re.search(patron, texto)
+        except re.error:
+            salida[patron] = "(bad regex)"
+            continue
+        if not encontrado:
+            salida[patron] = ""
+        elif encontrado.groups():
+            salida[patron] = encontrado.group(1)
+        else:
+            salida[patron] = encontrado.group(0)
+    return salida
 
 
 def estimar_peticiones(modo, posiciones, listas):

@@ -1291,6 +1291,26 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
 
 ---
 
+## Intruder estilo Burp — Options: Grep (Fase C)
+
+**Qué cambió** (interfaz `mirador/interfaz/fuzzer.py` + lógica `intruder.py`)
+- La sub-pestaña **Options** tiene **Grep - Match** y **Grep - Extract** como Burp:
+  - **Grep - Match**: una lista de textos (uno por línea). Cada uno agrega una columna **Match: …**
+    en los resultados con **✓** si la respuesta lo contiene. Checkbox **Case sensitive**.
+  - **Grep - Extract**: una lista de **regex** (una por línea). Cada una agrega una columna
+    **Extract: …** con el primer grupo capturado (o el match entero si no hay grupo), "" si no matchea.
+- Las columnas se arman al tocar **Start attack**, según lo que haya en Options.
+
+**Cómo probar**
+1. Mandá una petición al Intruder, marcá 1 posición y cargá payloads.
+2. En **Options → Grep - Match** escribí, por ej., `Welcome` y `Invalid` (uno por línea).
+3. En **Grep - Extract** escribí una regex, por ej. `id="([^"]+)"` o `csrf.{0,10}value="([^"]+)"`.
+4. **Start attack** → en la tabla aparecen las columnas **Match: Welcome**, **Match: Invalid** (✓/✗)
+   y **Extract: …** con el valor extraído de cada respuesta.
+5. Útil para cazar el hallazgo: ordená por la columna **Length** o mirá qué fila tiene ✓ distinto al resto.
+
+---
+
 ## Resumen: qué probar en cada fase
 
 Cada fase tiene su sección arriba con los pasos exactos. En orden:
