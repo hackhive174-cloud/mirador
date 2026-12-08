@@ -2,6 +2,7 @@
 # Se corren con el entorno de la interfaz:
 #   .\.venv-interfaz\Scripts\python.exe -m unittest tests.test_repetidor -v
 
+import base64
 import unittest
 
 from mirador.interfaz import http_crudo, repetidor
@@ -48,6 +49,35 @@ class TestResaltar(unittest.TestCase):
         html_, cuenta = repetidor.resaltar("busca <script> aca", "<script>")
         self.assertEqual(cuenta, 1)
         self.assertIn("<mark>&lt;script&gt;</mark>", html_)
+
+
+class TestRenderHtml(unittest.TestCase):
+    def test_imagen_se_dibuja_como_img_en_base64(self):
+        contenido = b"\x89PNG\r\n\x1a\n datos de la imagen"
+        html_ = repetidor.render_html("image/png", contenido, "[binary content: 24 bytes, not shown]")
+        self.assertIn("<img ", html_)
+        self.assertIn("data:image/png;base64,", html_)
+        self.assertIn(base64.b64encode(contenido).decode("ascii"), html_)
+        self.assertNotIn("<iframe", html_)
+
+    def test_imagen_ignora_parametros_del_content_type(self):
+        html_ = repetidor.render_html("image/jpeg; charset=binary", b"\xff\xd8\xff", "")
+        self.assertIn("data:image/jpeg;base64,", html_)
+
+    def test_binario_no_imagen_avisa_sin_dibujar(self):
+        html_ = repetidor.render_html("application/pdf", b"%PDF-1.4", "[binary content: 8 bytes, not shown]")
+        self.assertIn("nothing to render", html_)
+        self.assertNotIn("<img", html_)
+        self.assertNotIn("<iframe", html_)
+
+    def test_html_va_en_iframe_aislado(self):
+        html_ = repetidor.render_html("text/html", b"<h1>hola</h1>", "<h1>hola</h1>")
+        self.assertIn("<iframe sandbox=''", html_)
+        self.assertIn("&lt;h1&gt;", html_)   # el body va escapado en srcdoc
+
+    def test_body_vacio_avisa(self):
+        html_ = repetidor.render_html("text/html", b"", "")
+        self.assertIn("no body to render", html_)
 
 
 class TestUnirCookies(unittest.TestCase):

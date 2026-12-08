@@ -2,6 +2,7 @@
 # Layout como Burp: Request con pestañas Pretty/Raw/Hex + Inspector editable a la
 # derecha, y Response abajo con Pretty/Raw/Hex/Render y un buscador.
 
+import base64
 import html
 import re
 
@@ -38,6 +39,29 @@ def volcado_hex(texto: str) -> str:
     return "\n".join(lineas)
 
 
+def render_html(content_type: str, content: bytes, body: str) -> str:
+    """Decide cómo dibujar una respuesta en la pestaña Render (lógica pura, sin UI):
+    - Imagen -> <img> con los bytes en base64 (data URI), se ve de verdad.
+    - HTML/texto -> iframe aislado (sandbox vacío = sin scripts ni red).
+    - Otro binario (pdf, fuente, zip...) -> aviso de que no hay nada para dibujar.
+    - Vacío -> aviso de body vacío."""
+    tipo = (content_type or "").split(";")[0].strip().lower()
+    if tipo.startswith("image/") and content:
+        b64 = base64.b64encode(content).decode("ascii")
+        return (f"<div style='padding:6px'><img src='data:{tipo};base64,{b64}' "
+                f"alt='response image' style='max-width:100%;height:auto;"
+                f"border:1px solid #ddd;border-radius:4px;background:white'></div>")
+    if (body or "").strip().startswith("[binary content:"):
+        return ("<div class='text-gray-500 text-sm' style='padding:6px'>"
+                f"(binary response, {len(content or b'')} bytes — not an image, "
+                "nothing to render)</div>")
+    if not (body or "").strip():
+        return "<div class='text-gray-500 text-sm' style='padding:6px'>(no body to render)</div>"
+    srcdoc = html.escape(body, quote=True)
+    return (f"<iframe sandbox='' style='width:100%;height:540px;border:1px solid #ddd;"
+            f"border-radius:4px;background:white' srcdoc=\"{srcdoc}\"></iframe>")
+
+
 def resaltar(texto: str, termino: str) -> tuple:
     """Escapa el texto y envuelve cada aparición de 'termino' en <mark>.
     Devuelve (html, cantidad de coincidencias). Sin término, no resalta nada."""
@@ -57,8 +81,10 @@ def resaltar(texto: str, termino: str) -> tuple:
 class Repetidor:
     def __init__(self):
         ui.add_css(pretty.ESTILO)
-        self.resp_texto = ""   # respuesta cruda (para Raw/Hex/Pretty y el buscador)
-        self.resp_body = ""    # solo el body (para Render)
+        self.resp_texto = ""      # respuesta cruda (para Raw/Hex/Pretty y el buscador)
+        self.resp_body = ""       # solo el body como texto (para Render de HTML/texto)
+        self.resp_content = b""   # body en bytes crudos (para dibujar imágenes en Render)
+        self.resp_content_type = ""  # content-type de la respuesta (decide cómo dibujar)
 
         with ui.row().classes("w-full items-center gap-2"):
             self.boton = ui.button("Send", on_click=self.enviar).props("color=orange")
@@ -162,13 +188,9 @@ class Repetidor:
             self.resp_raw.set_content(f"<pre style='{ESTILO_PRE}'>{cuerpo}</pre>")
 
     def _render(self, body):
-        """Dibuja el body en un iframe aislado (sandbox vacío = sin scripts ni red),
-        como el Render de Burp. Así una respuesta del objetivo no ejecuta nada."""
-        if not (body or "").strip():
-            return "<div class='text-gray-500 text-sm' style='padding:6px'>(no body to render)</div>"
-        srcdoc = html.escape(body, quote=True)
-        return (f"<iframe sandbox='' style='width:100%;height:540px;border:1px solid #ddd;"
-                f"border-radius:4px;background:white' srcdoc=\"{srcdoc}\"></iframe>")
+        """Dibuja el body de la respuesta en la pestaña Render (la lógica está en
+        render_html, acá solo se le pasan los datos de la última respuesta)."""
+        return render_html(self.resp_content_type, self.resp_content, body)
 
     # ----- Cargar / enviar -----
 
@@ -177,6 +199,8 @@ class Repetidor:
         self.caja_peticion.value = texto
         self.resp_texto = ""
         self.resp_body = ""
+        self.resp_content = b""
+        self.resp_content_type = ""
         self.buscar.value = ""
         self.info.text = "Request loaded. Edit it and click Send."
         self.pintar_request()
@@ -197,6 +221,8 @@ class Repetidor:
             self.info.text = f"Error: {resultado['error']}"
             self.resp_texto = ""
             self.resp_body = ""
+            self.resp_content = b""
+            self.resp_content_type = ""
             self.pintar_response()
             return
         self.info.text = (
@@ -204,4 +230,6 @@ class Repetidor:
         )
         self.resp_texto = resultado["texto"]
         self.resp_body = resultado.get("body", "")
+        self.resp_content = resultado.get("content", b"")
+        self.resp_content_type = resultado.get("content_type", "")
         self.pintar_response()

@@ -1228,6 +1228,23 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
 
 ---
 
+## Render de imágenes en el Repeater
+
+**Qué cambió** (solo interfaz; `mirador/interfaz/repetidor.py` + `http_crudo.py`)
+- En **Repeater → Response → Render**, si la respuesta es una **imagen** (`Content-Type: image/*`),
+  ahora se **dibuja la imagen** en vez de mostrar "[binary content: N bytes, not shown]".
+- HTML/texto se sigue mostrando en el iframe aislado de siempre. Un binario que **no** es imagen
+  (pdf, fuente, zip...) muestra un aviso corto en vez de basura.
+- Por debajo: `http_crudo.enviar` ahora devuelve también los bytes crudos; la imagen se arma como
+  `data:<tipo>;base64,<...>` en un `<img>`. La decisión está en `render_html` (función pura, con tests).
+
+**Cómo probar**
+1. En **Repeater**, cargá una petición a una imagen (ej. `GET .../image?filename=16.jpg`) y **Send**.
+2. Response → pestaña **Render** → se ve la imagen.
+3. Probá con una respuesta HTML normal → sigue saliendo en el iframe.
+
+---
+
 ## Resumen: qué probar en cada fase
 
 Cada fase tiene su sección arriba con los pasos exactos. En orden:

@@ -321,5 +321,7 @@ async def enviar(texto: str, origen: str, timeout=30.0) -> dict:
         "texto": f"HTTP {r.status_code} {r.reason_phrase}\n{lineas}\n\n{body_a_texto(r.content)}",
         # El body suelto (sin recortar) lo usa el Repeater para la pestaña Render
         "body": body_a_texto(r.content, recortar=False),
+        # Los bytes crudos: el Render del Repeater los usa para dibujar imágenes
+        "content": r.content,
         "content_type": r.headers.get("content-type", ""),
     }
