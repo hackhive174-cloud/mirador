@@ -43,14 +43,14 @@ lo que ya anda; lo que toca el motor se explica antes; código simple y comentad
 
 ### Proxy
 - **HTTP history** — tabla en vivo con filtro de texto, resaltado de fila seleccionada,
-  columna Origen (proxy / repeater / fuzzer / discovery), marcar ★, filtro "Solo marcadas",
+  columna Origen (proxy / repeater / intruder / discovery), marcar ★, filtro "Solo marcadas",
   "Solo scope", exportar revisión (JSON y .txt), borrar fila o todo.
 - **HTTP history** — solo muestra peticiones HTTP; los frames WebSocket van en su propia
   sub-pestaña (como Burp).
 - **WebSockets history** — sub-pestaña de Proxy; muestra solo frames WS (WS→ / WS←);
   clic en fila muestra el contenido del frame abajo.
 - **Detalle** petición/respuesta lado a lado. Inspector para editar parámetros, cookies,
-  headers. Acciones: Send to Repeater, Send to Fuzzer, Send to Comparer, Copy URL, notas y tags.
+  headers. Acciones: Send to Repeater, Send to Intruder, Send to Comparer, Copy URL, notas y tags.
 - **Intercept** — pausar/soltar (Forward)/descartar (Drop). **Sí edita** la petición
   (método, URL, headers, body) antes de soltarla. Sub-tabs **HTTP** y **WebSockets** que
   se auto-seleccionan según lo que está frenado. Botón **"Intercept is on/off"** estilo
@@ -64,13 +64,13 @@ lo que ya anda; lo que toca el motor se explica antes; código simple y comentad
 ### Target
 - **Sitemap** — árbol de rutas por host con lo capturado; respeta "Solo scope".
 - **Scope** — reglas explícitas de incluir/excluir con regex; aviso al enviar fuera de scope
-  desde Repeater/Fuzzer.
+  desde Repeater/Intruder.
 
 ### Repeater
 - Editar y reenviar peticiones (método, URL, headers, body). Tiempos. Historial de envíos.
-  Inspector. Send to Fuzzer / Comparer.
+  Inspector. Send to Intruder / Comparer.
 
-### Fuzzer (Intruder)
+### Intruder
 - Marcar posiciones con `§valor§`. Modos: sniper, battering ram, pitchfork, cluster bomb.
   Tabla de resultados. Aviso fuera de scope.
 
@@ -81,7 +81,7 @@ lo que ya anda; lo que toca el motor se explica antes; código simple y comentad
 - Diff lado a lado de dos textos (petición o respuesta). Resaltado de líneas y caracteres
   cambiados. Cargar por número `#` del historial. **Cargar desde archivo** (ícono carpeta,
   file picker puro en JS, sin roundtrip WebSocket). Recibe texto directo desde Intercept,
-  Repeater, Fuzzer, Detalle del historial.
+  Repeater, Intruder, Detalle del historial.
 
 ### Discovery
 - Sub-pestaña **Discover** — prueba `URL base + palabra` por cada línea de una wordlist
@@ -132,12 +132,12 @@ Reglas explícitas de incluir/excluir con regex. Sitemap con árbol de rutas por
 ### Fase 4 — Decoder / Comparer  ✅ COMPLETA
 Decoder: base64, URL, hex, JWT. Comparer: diff resaltado, carga por número o desde archivo.
 
-### Fase 5 — Intruder completo  *(mejora del Fuzzer actual)*  ✅ COMPLETA
+### Fase 5 — Intruder completo  *(antes se llamaba Fuzzer; renombrado a Intruder en la UI)*  ✅ COMPLETA
 Varias posiciones (`§valor§`). Modos: sniper, battering ram, pitchfork, cluster bomb.
 
 ### Fase 6 — "Mejorado" (lo que Burp no tiene)
 - ✅ **Notas / tags** por petición.
-- ✅ **Aviso al enviar fuera de scope** desde Repeater/Fuzzer.
+- ✅ **Aviso al enviar fuera de scope** desde Repeater/Intruder.
 - ✅ **Exportar la revisión** (todas o solo ★) a JSON y a .txt legible.
 - ✅ **WebSockets**: frames en su propia sub-pestaña "WebSockets history" (Proxy).
   Con Intercept prendido los frames se frenan, editan, sueltan o descartan. Sub-tabs

@@ -14,10 +14,12 @@ from mirador.interfaz.inspector import Inspector
 
 EJEMPLO = "GET https://example.com/\nUser-Agent: mirador\n\n"
 
-# Estilo de las vistas de solo lectura (Raw/Hex de la respuesta y Hex del request)
+# Estilo de las vistas de solo lectura (Raw/Hex de la respuesta y Hex del request).
+# color fijo junto al fondo blanco: en modo oscuro el texto heredaría el color claro
+# del tema y quedaría blanco sobre blanco (invisible). Así siempre se lee.
 ESTILO_PRE = ("white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,monospace;"
               "font-size:12px;line-height:1.45;margin:0;max-height:560px;overflow:auto;"
-              "border:1px solid #ddd;border-radius:4px;padding:6px;background:white")
+              "border:1px solid #ddd;border-radius:4px;padding:6px;color:#111;background:white")
 
 
 def _pre(texto: str) -> str:

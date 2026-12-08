@@ -15,13 +15,13 @@ UI to inspect, intercept, modify, replay and fuzz that traffic.
 ## Features
 
 All of these live in the web UI (`http://127.0.0.1:8081`), laid out in Burp-style nested
-tabs (**Target**, **Proxy**, **Repeater**, **Fuzzer**, **Decoder**, **Comparer**,
+tabs (**Target**, **Proxy**, **Repeater**, **Intruder**, **Decoder**, **Comparer**,
 **Discovery**), with English, Burp-like labels:
 
 - **History** – live table of every captured request/response, with text filter, ★ marking, per-request **tags and notes**, "only marked" and "only in scope"
   filters, delete one row or clear everything. The detail view shows the full raw request and
   response and can:
-  - send the request to **Repeater**, **Fuzzer** or **Comparer**,
+  - send the request to **Repeater**, **Intruder** or **Comparer**,
   - **copy it as a `curl` command** (bash syntax),
   - export it as evidence (JSON + readable `.txt`) to a companion bug bounty assistant folder
     (see [Assistant integration](#assistant-integration)).
@@ -32,7 +32,7 @@ tabs (**Target**, **Proxy**, **Repeater**, **Fuzzer**, **Decoder**, **Comparer**
   click a cookie, query/body parameter or header and change it in a small dialog (values are
   decoded for editing and re-encoded on apply), like Burp.
 - **Repeater** – edit a raw HTTP request and resend it (via `httpx`), viewing the response.
-- **Fuzzer** – Intruder-style fuzzing with one or more `§payload§` positions and the four
+- **Intruder** – fuzzing with one or more `§payload§` positions and the four
   attack modes: **Sniper**, **Battering ram**, **Pitchfork** and **Cluster bomb**
   (capped at 10,000 requests).
 - **Match and replace** (under **Proxy ▸ Options**) – rules applied by the proxy to outgoing
@@ -43,7 +43,7 @@ tabs (**Target**, **Proxy**, **Repeater**, **Fuzzer**, **Decoder**, **Comparer**
 - **Scope** – include/exclude rules, Burp-style (exclude always wins): exact host or `*.`
   wildcard, optional scheme/port and path prefix, or a path alone (e.g. `/static`).
   Rules can be imported from a pasted list (`!` or `-` prefix = exclude) or from a
-  HackerOne-style `*.scope.json`. Repeater and Fuzzer warn before sending to an out-of-scope URL.
+  HackerOne-style `*.scope.json`. Repeater and Intruder warn before sending to an out-of-scope URL.
 - **Sitemap** – domain → path tree of everything captured (respects "only in scope");
   clicking a node lists its requests, and a request opens in History.
 - **Decoder** – encode/decode Base64, URL, Hex and JWT (decode, and sign with HS256/384/512),

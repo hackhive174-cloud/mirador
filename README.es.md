@@ -15,13 +15,13 @@ local para ver, interceptar, editar, reenviar y fuzzear ese tráfico.
 ## Funciones
 
 Todo vive en la interfaz web (`http://127.0.0.1:8081`), en pestañas anidadas al estilo Burp
-(**Target**, **Proxy**, **Repeater**, **Fuzzer**, **Decoder**, **Comparer**, **Discovery**),
+(**Target**, **Proxy**, **Repeater**, **Intruder**, **Decoder**, **Comparer**, **Discovery**),
 con etiquetas en inglés como las de Burp:
 
 - **History** (HTTP history) – tabla en vivo de cada petición/respuesta capturada, con filtro de
   texto, marcar con ★, **notas y tags** por petición, filtros "solo marcadas" y "solo en scope",
   borrar una fila o todo. El detalle muestra la petición y la respuesta crudas completas y permite:
-  - mandar la petición a **Repeater**, **Fuzzer** o **Comparer**,
+  - mandar la petición a **Repeater**, **Intruder** o **Comparer**,
   - **copiarla como comando `curl`** (sintaxis bash),
   - exportarla como evidencia (JSON + `.txt` legible) a la carpeta de un asistente de bug bounty
     (ver [Integración con el asistente](#integración-con-el-asistente)).
@@ -32,7 +32,7 @@ con etiquetas en inglés como las de Burp:
   el **Inspector**: clic en una cookie, parámetro (query/body) o header y lo cambiás en un cuadro
   (los valores se muestran decodificados y se vuelven a codificar al aplicar), como en Burp.
 - **Repeater** – editar una petición HTTP cruda y reenviarla (con `httpx`), viendo la respuesta.
-- **Fuzzer** – fuzzing estilo Intruder con una o varias posiciones `§payload§` y los cuatro
+- **Intruder** – fuzzing con una o varias posiciones `§payload§` y los cuatro
   modos: **Sniper**, **Battering ram**, **Pitchfork** y **Cluster bomb** (tope de 10.000 peticiones).
 - **Match and replace** (en **Proxy ▸ Options**) – reglas que el proxy aplica a las peticiones
   salientes, sobre headers, body o URL, con texto literal o regex. Panel estilo Burp con
@@ -43,7 +43,7 @@ con etiquetas en inglés como las de Burp:
 - **Scope** – reglas de incluir/excluir estilo Burp (excluir siempre gana): host exacto o
   comodín `*.`, esquema/puerto y prefijo de path opcionales, o un path solo (ej: `/static`).
   Se pueden importar de una lista pegada (prefijo `!` o `-` = excluir) o de un `*.scope.json`
-  estilo HackerOne. Repeater y Fuzzer avisan antes de mandar a una URL fuera de scope.
+  estilo HackerOne. Repeater e Intruder avisan antes de mandar a una URL fuera de scope.
 - **Sitemap** (Site map) – árbol dominio → path de todo lo capturado (respeta "solo en scope");
   al hacer clic en un nodo lista sus peticiones, y una petición se abre en History.
 - **Decoder** – codificar/decodificar Base64, URL, Hex y JWT (decodificar, y firmar con

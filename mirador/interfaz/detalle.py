@@ -26,7 +26,7 @@ class Detalle:
             self.boton_desc = ui.button("Discover from here", on_click=lambda: a_discovery(self.fila["url"]))
             with ui.dropdown_button("Action", auto_close=True) as self.boton_action:
                 self.item_rep = ui.item("Send to Repeater", on_click=lambda: a_repeater(self.texto_completo()))
-                self.item_fuz = ui.item("Send to Fuzzer", on_click=lambda: a_fuzzer(self.texto_completo()))
+                self.item_fuz = ui.item("Send to Intruder", on_click=lambda: a_fuzzer(self.texto_completo()))
                 ui.separator()
                 self.item_curl = ui.item("Copy as curl", on_click=self.copiar_curl)
                 ui.separator()

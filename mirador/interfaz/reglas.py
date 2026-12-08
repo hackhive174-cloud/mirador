@@ -78,7 +78,7 @@ class Reglas:
         ui.label("Match and replace").classes("text-lg font-bold text-orange-8")
         ui.label(
             "These settings are used to automatically replace parts of requests passing "
-            "through the Proxy. Rules run from top to bottom. Repeater and Fuzzer don't go through here."
+            "through the Proxy. Rules run from top to bottom. Repeater and Intruder don't go through here."
         ).classes("text-sm text-gray-600")
 
         with ui.row().classes("w-full no-wrap items-start gap-3"):

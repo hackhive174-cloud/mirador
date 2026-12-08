@@ -42,7 +42,7 @@ class Intercept:
             self.boton_drop = ui.button("Drop", on_click=lambda: self.decidir("descartar")).props("outline")
             with ui.dropdown_button("Action", auto_close=True).props("outline") as self.boton_action:
                 ui.item("Send to Repeater", on_click=lambda: self.enviar(self.a_repeater))
-                ui.item("Send to Fuzzer", on_click=lambda: self.enviar(self.a_fuzzer))
+                ui.item("Send to Intruder", on_click=lambda: self.enviar(self.a_fuzzer))
                 ui.item("Send to Comparer (A)", on_click=lambda: self.al_comparer("A"))
                 ui.item("Send to Comparer (B)", on_click=lambda: self.al_comparer("B"))
                 ui.separator()
@@ -249,7 +249,7 @@ class Intercept:
 
     def enviar(self, destino):
         if self.es_ws:
-            ui.notify("Send to Repeater/Fuzzer is not available for a WebSocket frame", type="warning")
+            ui.notify("Send to Repeater/Intruder is not available for a WebSocket frame", type="warning")
             return
         texto = self.texto_completo()
         if texto is not None:

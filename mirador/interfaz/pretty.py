@@ -10,7 +10,7 @@ import re
 ESTILO = """
 .pretty { font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.45;
           border: 1px solid #ddd; border-radius: 4px; padding: 6px 0;
-          max-height: 560px; overflow: auto; background: white; }
+          max-height: 560px; overflow: auto; color: #111; background: white; }
 .pretty .l { display: flex; }
 .pretty .n { flex: none; width: 3em; padding-right: .8em; text-align: right;
              color: #9e9e9e; user-select: none; }

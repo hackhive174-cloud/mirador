@@ -48,9 +48,11 @@ COLUMNAS = [
 
 
 def texto_origen(f) -> str:
-    """Origen para la tabla: "proxy", "proxy (rule)", "proxy (edited)" o "proxy (rule, edited)"."""
+    """Origen para la tabla: "proxy", "proxy (rule)", "proxy (edited)" o "proxy (rule, edited)".
+    El valor guardado "fuzzer" se muestra como "intruder" (la pestaña se llama Intruder)."""
+    origen = "intruder" if f["origen"] == "fuzzer" else f["origen"]
     cambios = [nombre for nombre, hubo in (("rule", f["modificada"]), ("edited", f["editada"])) if hubo]
-    return f"{f['origen']} ({', '.join(cambios)})" if cambios else f["origen"]
+    return f"{origen} ({', '.join(cambios)})" if cambios else origen
 
 
 class Historial:

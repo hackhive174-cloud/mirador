@@ -51,6 +51,20 @@ class TestResaltar(unittest.TestCase):
         self.assertIn("<mark>&lt;script&gt;</mark>", html_)
 
 
+class TestEstiloLegible(unittest.TestCase):
+    """El Raw/Hex se ve sobre fondo blanco: tiene que fijar el color del texto,
+    o en modo oscuro quedaría blanco sobre blanco (invisible). Regresión."""
+
+    def test_estilo_pre_fija_color_y_fondo(self):
+        self.assertIn("background:white", repetidor.ESTILO_PRE)
+        self.assertIn("color:#111", repetidor.ESTILO_PRE)
+
+    def test_el_raw_envuelve_el_texto_con_ese_estilo(self):
+        bloque = repetidor._pre("hola")
+        self.assertIn("color:#111", bloque)
+        self.assertIn("hola", bloque)
+
+
 class TestRenderHtml(unittest.TestCase):
     def test_imagen_se_dibuja_como_img_en_base64(self):
         contenido = b"\x89PNG\r\n\x1a\n datos de la imagen"

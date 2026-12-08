@@ -29,7 +29,7 @@ GRUPOS = [
     ("target", "Target", [("sitemap", "Site map"), ("scope", "Scope")]),
     ("proxy", "Proxy", [("intercept", "Intercept"), ("historial", "HTTP history"),
                         ("ws-historial", "WebSockets history"), ("opciones", "Options")]),
-    ("fuzzer", "Fuzzer", []),
+    ("fuzzer", "Intruder", []),
     ("repeater", "Repeater", []),
     ("decoder", "Decoder", []),
     ("comparer", "Comparer", []),

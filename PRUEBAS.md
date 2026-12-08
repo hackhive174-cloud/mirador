@@ -24,7 +24,7 @@ py -m mirador.interfaz
 ```
 - [ ] Ves `NiceGUI ready to go on http://127.0.0.1:8081`.
 - [ ] Abrís **http://127.0.0.1:8081** en el navegador y aparece la barra "mirador" con las
-      pestañas **Historial / Repeater / Fuzzer**.
+      pestañas **Historial / Repeater / Intruder**.
 
 **Terminal 3 — para generar tráfico** (una PowerShell común, sin entorno)
 ```powershell
@@ -49,7 +49,7 @@ curl.exe -x http://127.0.0.1:8080 -X POST -H "Content-Type: application/x-www-fo
   - a la izquierda **Petición** (método+URL, headers, línea vacía, body),
   - a la derecha **Respuesta** (`HTTP 200`, headers, línea vacía, body).
 - [ ] En la fila del POST, la petición muestra el body `usuario=ana&clave=123`.
-- [ ] Se habilitan los botones **Enviar al Repeater** y **Enviar al Fuzzer**.
+- [ ] Se habilitan los botones **Enviar al Repeater** y **Enviar al Intruder**.
 
 ## Paso 5 — Repeater
 
@@ -68,10 +68,10 @@ curl.exe -x http://127.0.0.1:8080 -X POST -H "Content-Type: application/x-www-fo
   ```
   → la respuesta muestra `"X-Prueba": "mirador"`.
 
-## Paso 6 — Fuzzer
+## Paso 6 — Intruder
 
 **Prueba A: parámetro de la URL**
-- [ ] En Historial, clickeá la fila `GET .../get?q=hola&pagina=1` → **Enviar al Fuzzer**.
+- [ ] En Historial, clickeá la fila `GET .../get?q=hola&pagina=1` → **Enviar al Intruder**.
 - [ ] En "Parámetro" elegí `q (URL)`: en la plantilla queda `q=§hola§`.
 - [ ] En "Valores" poné, uno por línea:
   ```
@@ -102,7 +102,7 @@ curl.exe -x http://127.0.0.1:8080 -X POST -H "Content-Type: application/x-www-fo
 
 - [ ] Las peticiones que ya tenías aparecen con Origen `proxy`.
 - [ ] Mandá algo desde el **Repeater**: en Historial aparece una fila nueva con Origen `repeater`.
-- [ ] Corré el **Fuzzer** con 2 valores: aparecen 3 filas con Origen `fuzzer` (la original + los 2).
+- [ ] Corré el **Intruder** con 2 valores: aparecen 3 filas con Origen `intruder` (la original + los 2).
 - [ ] Escribí `fuzzer` en "Filtrar": quedan solo esas.
 - [ ] Clickeá una de esas filas: el título del detalle dice `[fuzzer]` y se ve la respuesta guardada.
 
@@ -241,7 +241,7 @@ curl.exe -x http://127.0.0.1:8080 -X POST -H "Content-Type: application/x-www-fo
 **Prueba B: el resaltado y el detalle**
 - [ ] Clickeá una fila (queda azul) y borrá **otra** con su tacho: la azul sigue azul y el detalle no cambia.
 - [ ] Borrá la fila azul con su tacho: desaparece, el detalle queda vacío y se apagan
-      los botones **Enviar al Repeater**, **Enviar al Fuzzer** y **Copiar como curl**.
+      los botones **Enviar al Repeater**, **Enviar al Intruder** y **Copiar como curl**.
 
 **Prueba C: Limpiar todo**
 - [ ] Ponele estrella a una fila y clickeá **Limpiar todo**.
@@ -338,7 +338,7 @@ curl.exe -x http://127.0.0.1:8080 -X POST -H "Content-Type: application/x-www-fo
 1. Cerrá las **dos** ventanas negras con `Ctrl+C`. Sin esto, el motor no captura bien (ver el punto 39).
 2. Doble clic en **`mirador.bat`**.
 3. En el panel `http://127.0.0.1:8081`, apretá **`F5`**.
-4. Tiene que verse una pestaña nueva **Reglas**, a la derecha de Fuzzer.
+4. Tiene que verse una pestaña nueva **Reglas**, a la derecha de Intruder.
 5. Navegá a `https://example.com` en el Chrome de mirador y confirmá que aparece en **Historial**.
 
 **Prueba A: cambiar el User-Agent (tu ejemplo)**
@@ -387,7 +387,7 @@ curl.exe -x http://127.0.0.1:8080 -X POST -H "Content-Type: application/x-www-fo
 
 **Prueba H: lo que ya andaba**
 - [ ] Sin reglas: navegá y mirá que en Historial el Origen dice `proxy`.
-- [ ] Probá el Repeater y el Fuzzer, el resaltado, la estrella, **Copiar como curl** y **Solo scope**.
+- [ ] Probá el Repeater y el Intruder, el resaltado, la estrella, **Copiar como curl** y **Solo scope**.
 
 ---
 
@@ -959,7 +959,7 @@ tráfico real del objetivo):
 
 ---
 
-## Fase 5 — Intruder completo (Fuzzer con varias posiciones y 4 modos)
+## Fase 5 — Intruder completo (Intruder con varias posiciones y 4 modos)
 
 **Qué cambió** (solo interfaz; la combinatoria está en `mirador/interfaz/intruder.py`)
 - **Varias posiciones:** marcá más de una con el botón **Marcar parámetro** (se suman) o a mano
@@ -981,7 +981,7 @@ tráfico real del objetivo):
 ```powershell
 .\.venv-objetivo\Scripts\python.exe -m objetivo
 ```
-(El Fuzzer envía **directo**, no por el proxy, así que alcanza con el objetivo prendido.)
+(El Intruder envía **directo**, no por el proxy, así que alcanza con el objetivo prendido.)
 
 **Prueba A: tests automáticos**
 ```powershell
@@ -990,7 +990,7 @@ tráfico real del objetivo):
 - [ ] `Ran 12 tests` y `OK`.
 
 **Prueba B: Sniper con 2 posiciones (el ✅ de "varias posiciones")**
-- [ ] En **Fuzzer**, escribí en la plantilla:
+- [ ] En **Intruder**, escribí en la plantilla:
   ```
   GET http://127.0.0.1:5000/reflejar?a=§1§&b=§2§
 
@@ -1025,7 +1025,7 @@ Limpiar marcas, y los avisos de error. 12 tests nuevos de la combinatoria.
   por posición: marcá menos posiciones o usá Cluster con 2.
 - **F5-2. Envíos de a uno (sin paralelismo),** como antes. El límite es "máx. por segundo", no
   hilos en paralelo.
-- **F5-3. El Fuzzer sigue enviando directo, no por el proxy** (Duda 2 y 32). Los envíos se guardan
+- **F5-3. El Intruder sigue enviando directo, no por el proxy** (Duda 2 y 32). Los envíos se guardan
   con origen `fuzzer`.
 - **F5-4. El tope es 10.000 envíos por tanda.** Un cluster bomb de listas grandes avisa y no arranca.
 - **F5-5. URL-encode se aplica a todos los valores** (salvo la original). En JSON conviene
@@ -1048,7 +1048,7 @@ Limpiar marcas, y los avisos de error. 12 tests nuevos de la combinatoria.
      `in_scope`, excluir desde `out_of_scope`.
    - De una **lista pegada**: una entrada por línea; `!` o `-` al principio = excluir; `#` = comentario.
    - No duplica reglas que ya estén, y saltea lo que no entiende (ej: comodín de TLD `foo.com.*`).
-3. **Aviso al enviar fuera de scope** desde Repeater y Fuzzer. Si la URL no está en scope (y hay
+3. **Aviso al enviar fuera de scope** desde Repeater y Intruder. Si la URL no está en scope (y hay
    reglas de incluir), antes de enviar pregunta **¿Enviar igual?** con el motivo. Si no hay
    reglas de incluir, no molesta.
 4. **Exportar una petición al asistente.** En el detalle, botón **Al asistente**: elegís el
@@ -1081,7 +1081,7 @@ guardando otra en los ajustes (clave `ruta_asistente`), por ejemplo con un coman
       **Enviar**: sale **⚠ Fuera de scope** con el motivo.
 - [ ] **Cancelar**: no se envía. **Enviar** otra vez → **Enviar igual**: ahora sí (Status 200).
 - [ ] Cambiá a `http://127.0.0.1:5000/reflejar?q=1` y **Enviar**: no pregunta (está en scope).
-- [ ] En el **Fuzzer**, una plantilla a un host fuera de scope e **Iniciar**: mismo aviso.
+- [ ] En el **Intruder**, una plantilla a un host fuera de scope e **Iniciar**: mismo aviso.
 
 **Prueba D: importar scope**
 - [ ] En **Scope** → **Importar scope de HackerOne**. Si el asistente está, elegí un programa y
@@ -1123,7 +1123,7 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
   para no molestar antes de armar el scope.
 - **F6-5. Exportar la revisión baja el archivo por el navegador** (carpeta de Descargas). Con
   muchas peticiones y bodies grandes, el JSON puede pesar bastante (incluye los bodies).
-- **F6-6. Las notas y tags no se exportan en "Copiar como curl"** ni viajan al Repeater/Fuzzer:
+- **F6-6. Las notas y tags no se exportan en "Copiar como curl"** ni viajan al Repeater/Intruder:
   son solo para organizar y para las exportaciones.
 - **F6-7. Importar un scope no borra el que ya tenías:** suma reglas nuevas. Si querés empezar
   limpio, borrá las reglas viejas primero.
@@ -1135,7 +1135,7 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
 ## Fase 7 — Discovery (buscar rutas estilo feroxbuster)
 
 **Qué cambió** (solo interfaz; la lógica está en `mirador/interfaz/descubrir.py`)
-- Pestaña nueva **Discovery** (después de Fuzzer): prueba `URL base + palabra` por cada palabra
+- Pestaña nueva **Discovery** (después de Intruder): prueba `URL base + palabra` por cada palabra
   de una wordlist, como feroxbuster.
 - **Wordlist** (selector): `common.txt` de SecLists viene incluida (`mirador/listas/`, ~4750
   palabras) y es la de por defecto. En el mismo selector hay 15 listas más de
@@ -1157,7 +1157,7 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
   recuadro aislado (sin JavaScript) + pestaña **Código**. JSON: formateado y con colores. Imágenes:
   se ven. Otro: como texto. Abajo, **Headers de la respuesta**. Botón **Ver en Historial**.
 - Botón nuevo en el detalle del Historial: **Descubrir desde acá** (usa esa URL como base).
-- Aviso de fuera de scope al iniciar, como en Repeater/Fuzzer.
+- Aviso de fuera de scope al iniciar, como en Repeater/Intruder.
 - El objetivo tiene una ruta nueva para probar: `/panel/` (con `/panel/config` adentro), sin
   enlaces desde ninguna página.
 
@@ -1260,10 +1260,10 @@ Cada fase tiene su sección arriba con los pasos exactos. En orden:
   (con probador), y el **Sitemap** (árbol sitio→rutas que respeta "Solo scope"). (Sección "Fase 3".)
 - **Fase 4 — Decoder / Comparer:** **Decoder** (Base64/URL/Hex/JWT en los dos sentidos) y
   **Comparer** (diff resaltado de dos peticiones o respuestas). (Sección "Fase 4".)
-- **Fase 5 — Intruder completo:** **Fuzzer** con varias posiciones y los 4 modos (sniper,
+- **Fase 5 — Intruder completo:** **Intruder** con varias posiciones y los 4 modos (sniper,
   battering ram, pitchfork, cluster bomb) + límite de velocidad. (Sección "Fase 5".)
 - **Fase 6 — Mejorado:** notas/tags, importar scope de HackerOne, aviso fuera de scope en
-  Repeater/Fuzzer, exportar al asistente y exportar la revisión (JSON/.txt). (Sección "Fase 6".)
+  Repeater/Intruder, exportar al asistente y exportar la revisión (JSON/.txt). (Sección "Fase 6".)
 - **Fase 7 — Discovery:** buscar rutas con `common.txt` (o una lista propia), con recursión en
   directorios; los hallazgos van al Historial y al Sitemap. (Sección "Fase 7".)
 
@@ -1275,7 +1275,7 @@ Cada fase tiene su sección arriba con los pasos exactos. En orden:
 ```
 Hoy: 26 (motor) + 90 (interfaz) + 10 (objetivo) = **126 tests en verde**.
 
-**Pestañas al terminar las 7 fases:** Historial · Intercept · Repeater · Fuzzer · Discovery · Reglas · Scope ·
+**Pestañas al terminar las 7 fases:** Historial · Intercept · Repeater · Intruder · Discovery · Reglas · Scope ·
 Sitemap · Decoder · Comparer.
 
 ---
@@ -1322,7 +1322,7 @@ Sitemap · Decoder · Comparer.
 - Interceptar con tu Chrome de mirador navegando de verdad: mi cliente de prueba fue un
   programa, no un navegador. Sitios con HTTP/2 y muchas peticiones juntas son lo que más
   conviene mirar en las pruebas B y D.
-- El diálogo del Fuzzer y **Detener**.
+- El diálogo del Intruder y **Detener**.
 - Pegar a mano en una ventana de Git Bash: lo ejecuté por programa, no con Paste.
   Si al pegar sale `event not found` o se corta, avisame.
 - Si algo falla, mirá la ventana negra `mirador-interfaz`: ahí sale el error.
@@ -1335,9 +1335,9 @@ Sitemap · Decoder · Comparer.
    usarlo como proxy. No lo cambié porque dijiste que el motor quedara como está.
    Arreglo sugerido: en `mirador/motor/__main__.py` agregar `"--listen-host", "127.0.0.1",`
    a la lista de `mitmdump([...])`. (La interfaz sí la dejé solo en `127.0.0.1`.)
-2. **Repeater y Fuzzer envían directo, no por el proxy.** Sus envíos se guardan en la
+2. **Repeater y Intruder envían directo, no por el proxy.** Sus envíos se guardan en la
    base con su origen (`repeater` / `fuzzer`) y aparecen en el Historial. Como la tabla
-   muestra las últimas 500, un Fuzzer muy largo empuja las más viejas fuera de la vista
+   muestra las últimas 500, un Intruder muy largo empuja las más viejas fuera de la vista
    (siguen en la base).
 3. **Headers que se recalculan al reenviar:** `Content-Length`, `Transfer-Encoding`,
    `Accept-Encoding`, `Connection` y `Proxy-Connection` no se mandan como están
@@ -1368,7 +1368,7 @@ Sitemap · Decoder · Comparer.
 15. **Los textos del pie de la tabla siguen en inglés** ("Records per page"). No se tocó.
 16. **El scope solo filtra lo que ves.** El motor sigue guardando todo: es la decisión
     tomada en B1. Lo malo: la base sigue creciendo con el ruido. Y no limita nada: el
-    Repeater y el Fuzzer pueden enviar a cualquier dominio, aunque esté fuera del scope.
+    Repeater y el Intruder pueden enviar a cualquier dominio, aunque esté fuera del scope.
 17. **Un dominio incluye todos sus subdominios.** `*.ejemplo.com` y `ejemplo.com` significan
     lo mismo, y no hay forma de excluir un subdominio. Mirá las reglas del programa de
     bug bounty: si uno está prohibido, el scope no te lo va a frenar.
@@ -1384,7 +1384,7 @@ Sitemap · Decoder · Comparer.
     si sincroniza `datos/mirador.db`, en la nube y en su historial de versiones pueden
     quedar copias viejas con cookies y tokens. mirador no llega ahí. Conviene excluir
     `datos/` de OneDrive o mover mirador a una carpeta que no se sincronice.
-23. **Borrar no alcanza a otros lugares:** el texto que ya mandaste al Repeater o al Fuzzer
+23. **Borrar no alcanza a otros lugares:** el texto que ya mandaste al Repeater o al Intruder
     sigue en esas pestañas hasta recargar, y lo que copiaste como curl sigue en tu portapapeles.
     Tampoco borra el disco a bajo nivel: un SSD puede guardar copias internas.
 24. **Limpiar todo no frena la captura:** si el Chrome de mirador sigue abierto, entran
@@ -1408,7 +1408,7 @@ Sitemap · Decoder · Comparer.
     `WS←` vuelta) con su contenido, se puede mandar al Comparer, y con Interceptar prendido
     (el mismo interruptor) se frena para editar el contenido y hacer Forward/Drop. Ojo: con
     Interceptar prendido se frenan todos los frames del chat, de a uno.
-32. **Repeater y Fuzzer no se frenan:** envían directo, sin pasar por el proxy.
+32. **Repeater y Intruder no se frenan:** envían directo, sin pasar por el proxy.
 33. **"Descartar" le corta la conexión al navegador:** por eso Chrome muestra un error. Las
     peticiones por HTTP/2 pueden verse distinto. Lo probé con HTTP/1.1, no con Chrome.
 34. **Frenar mucho tiempo:** retuve una petición HTTPS 25 segundos y funcionó. Con esperas
@@ -1429,7 +1429,7 @@ Sitemap · Decoder · Comparer.
 40. **Las reglas actúan en todos los sitios:** no respetan el scope. No estaba pedido.
 41. **Se guarda solo la versión modificada,** no la original. La fila dice `(regla)`, pero
     no se puede ver qué decía antes. Si necesitás el original como evidencia, desactivá la regla.
-42. **Solo cambian peticiones, no respuestas.** Y Repeater y Fuzzer no pasan por las reglas.
+42. **Solo cambian peticiones, no respuestas.** Y Repeater y Intruder no pasan por las reglas.
 43. **No se puede agregar un header nuevo:** solo cambiar o eliminar uno existente. Para
     eliminarlo, busca la línea entera y dejá **Reemplaza por** vacío.
 44. **En headers, la búsqueda ignora mayúsculas; en body y URL, no.** En headers mira la
@@ -1446,7 +1446,7 @@ Sitemap · Decoder · Comparer.
     adaptando el nombre a HTTP/2, y es normal. A veces también puede salir un
     `ConnectionResetError` de `asyncio` cuando una conexión se corta: no viene de mirador.
 51. **El tacho de una regla no pide confirmación,** porque una regla se vuelve a crear fácil.
-7. **Fuzzer** (actualizado en la Fase 5: ya tiene varias posiciones y los 4 modos; ver esa sección):
+7. **Intruder** (actualizado en la Fase 5: ya tiene varias posiciones y los 4 modos; ver esa sección):
    - ~~una sola posición~~ ahora varias, con Sniper/Battering ram/Pitchfork/Cluster bomb,
    - envíos de a uno (sin paralelismo; sí hay límite de "máx. por segundo"),
    - no carga listas desde archivo (hay que pegarlas),
