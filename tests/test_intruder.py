@@ -94,5 +94,51 @@ class TestErrores(unittest.TestCase):
         self.assertIn("max.", str(caso.exception))
 
 
+class TestGenerarNumeros(unittest.TestCase):
+    def test_rango_entero_simple(self):
+        self.assertEqual(intruder.generar_numeros(1, 5, 1), ["1", "2", "3", "4", "5"])
+
+    def test_con_paso(self):
+        self.assertEqual(intruder.generar_numeros(0, 10, 5), ["0", "5", "10"])
+
+    def test_descendente(self):
+        self.assertEqual(intruder.generar_numeros(3, 1, -1), ["3", "2", "1"])
+
+    def test_paso_cero_vacio(self):
+        self.assertEqual(intruder.generar_numeros(1, 5, 0), [])
+
+    def test_paso_en_sentido_contrario_vacio(self):
+        self.assertEqual(intruder.generar_numeros(1, 5, -1), [])
+
+    def test_decimales(self):
+        self.assertEqual(intruder.generar_numeros(1, 2, 0.5), ["1", "1.5", "2"])
+
+    def test_se_corta_en_el_maximo(self):
+        # un rango enorme no genera más que el tope
+        vals = intruder.generar_numeros(1, 10**9, 1)
+        self.assertEqual(len(vals), intruder.MAXIMO_ENVIOS)
+
+
+class TestEstimarPeticiones(unittest.TestCase):
+    def test_sniper_es_posiciones_por_payloads(self):
+        self.assertEqual(intruder.estimar_peticiones("sniper", 2, [["a", "b", "c"]]), 6)
+
+    def test_battering_es_la_cantidad_de_payloads(self):
+        self.assertEqual(intruder.estimar_peticiones("battering", 3, [["a", "b"]]), 2)
+
+    def test_pitchfork_es_la_lista_mas_corta(self):
+        self.assertEqual(intruder.estimar_peticiones("pitchfork", 2, [["a", "b", "c"], ["x", "y"]]), 2)
+
+    def test_cluster_es_el_producto(self):
+        self.assertEqual(intruder.estimar_peticiones("cluster", 2, [["a", "b"], ["x", "y", "z"]]), 6)
+
+    def test_sin_payloads_es_cero(self):
+        self.assertEqual(intruder.estimar_peticiones("sniper", 1, [[]]), 0)
+        self.assertEqual(intruder.estimar_peticiones("sniper", 0, [["a"]]), 0)
+
+    def test_pitchfork_sin_lista_para_cada_posicion_es_cero(self):
+        self.assertEqual(intruder.estimar_peticiones("pitchfork", 2, [["a", "b"]]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

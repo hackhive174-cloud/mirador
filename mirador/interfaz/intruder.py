@@ -116,3 +116,48 @@ def generar(plantilla, modo, listas_texto, codificar=None):
 def texto_de(trozos, valores):
     """La petición completa de una tanda (público, para la interfaz)."""
     return _reemplazar(trozos, valores)
+
+
+def generar_numeros(desde, hasta, paso):
+    """Payload type "Numbers" de Burp: lista de números de 'desde' a 'hasta' (inclusive)
+    avanzando de a 'paso'. Devuelve strings (enteros si los tres lo son, si no decimales
+    compactos). Vacío si el paso es 0 o el rango no avanza hacia el límite.
+    Se corta en MAXIMO_ENVIOS para no generar listas gigantes."""
+    try:
+        desde, hasta, paso = float(desde), float(hasta), float(paso)
+    except (TypeError, ValueError):
+        return []
+    if paso == 0:
+        return []
+    if (hasta - desde) * paso < 0:  # el paso va para el lado contrario al límite
+        return []
+    enteros = all(float(x).is_integer() for x in (desde, hasta, paso))
+    valores, actual = [], desde
+    while (actual <= hasta + 1e-9) if paso > 0 else (actual >= hasta - 1e-9):
+        valores.append(str(int(round(actual))) if enteros else f"{actual:g}")
+        actual += paso
+        if len(valores) >= MAXIMO_ENVIOS:
+            break
+    return valores
+
+
+def estimar_peticiones(modo, posiciones, listas):
+    """Cantidad de peticiones que haría el ataque (sin contar la original), para mostrarla
+    en vivo ("Request count"). Devuelve 0 si falta algo. No lanza errores (solo estima)."""
+    if posiciones <= 0 or not listas or not listas[0]:
+        return 0
+    if modo == "sniper":
+        return posiciones * len(listas[0])
+    if modo == "battering":
+        return len(listas[0])
+    if modo in ("pitchfork", "cluster"):
+        usadas = listas[:posiciones]
+        if len(usadas) < posiciones or any(not lista for lista in usadas):
+            return 0
+        if modo == "pitchfork":
+            return min(len(lista) for lista in usadas)
+        total = 1
+        for lista in usadas:
+            total *= len(lista)
+        return total
+    return 0

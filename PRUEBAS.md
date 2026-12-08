@@ -1267,6 +1267,30 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
 
 ---
 
+## Intruder estilo Burp — Payloads (Fase B)
+
+**Qué cambió** (interfaz `mirador/interfaz/fuzzer.py` + lógica `intruder.py`)
+- La sub-pestaña **Payloads** ahora es como la de Burp:
+  - **Payload set**: selector del set a editar. En Sniper/Battering ram hay **1 set**; en
+    Pitchfork/Cluster bomb hay **uno por posición** (set 1, 2, …). Cada set guarda lo suyo.
+  - **Payload type**: **Simple list** o **Numbers** (rango From/To/Step).
+  - **Payload count** y **Request count** en vivo (cuántos valores y cuántas peticiones saldrían).
+  - **Payload Options [Simple list]**: la caja + **Load from file**, **Clear**, **Deduplicate**,
+    y un campo **Add a new item** con botón **Add**.
+- **Cargar desde archivo**: botón **Load from file** (ícono carpeta). Abre el explorador, lee el
+  `.txt` y lo mete como lista de payloads (file picker en JS puro, sin roundtrip, igual que el Comparer).
+
+**Cómo probar**
+1. Marcá 1 posición (ver Positions) y andá a **Payloads**.
+2. **Simple list**: pegá valores o tocá **Load from file** y elegí un `.txt` (ej. una wordlist) →
+   se cargan; **Payload count** sube. **Deduplicate** saca repetidos; **Add** agrega uno; **Clear** vacía.
+3. **Numbers**: cambiá Payload type a *Numbers*, poné From 1 To 100 Step 1 → **Request count** = 100.
+4. Con 2 posiciones y **Cluster bomb**: el selector **Payload set** muestra 1 y 2; cargás una lista
+   en cada uno y **Request count** = producto de ambas.
+5. **Start attack** → la tabla de abajo trae los resultados.
+
+---
+
 ## Resumen: qué probar en cada fase
 
 Cada fase tiene su sección arriba con los pasos exactos. En orden:

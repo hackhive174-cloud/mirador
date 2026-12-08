@@ -141,6 +141,11 @@ class Fuzzer:
         self.corriendo = False
         self.detener = False
         self.respuestas = {}  # n -> texto de la respuesta, para verla al clickear
+        # Payload sets estilo Burp: un set por índice (1..N). En sniper/battering se usa
+        # el set 1; en pitchfork/cluster, uno por posición. Cada set es "list" o "numbers".
+        self.payload_sets = {1: {"tipo": "list", "texto": "", "desde": 1, "hasta": 100, "paso": 1}}
+        self.set_actual = 1
+        self._cargando = False  # True mientras se vuelca un set al editor (no re-guardar)
 
         # Barra de arriba: sub-pestañas (como Burp: Positions / Payloads / Options) y,
         # a la derecha, los botones del ataque (Start attack / Stop) + el progreso.
@@ -206,13 +211,179 @@ class Fuzzer:
 
     def _panel_payloads(self):
         with ui.column().classes("w-full gap-2 p-2"):
-            ui.label("Payloads").classes("text-sm font-bold text-orange-700")
-            self.caja_valores = caja_texto("Payloads (one per line)", filas=10)
-            self.caja_valores2 = caja_texto("Payloads for position 2 (one per line)", filas=10)
-            self.caja_valores2.set_visibility(False)
+            # Payload Sets (como Burp): elegir qué set editar, su tipo y ver los contadores.
+            ui.label("Payload Sets").classes("text-sm font-bold text-orange-700")
+            with ui.row().classes("w-full items-center gap-4"):
+                self.sel_set = ui.select({1: "1"}, value=1, label="Payload set",
+                                         on_change=self.al_cambiar_set).classes("w-28")
+                self.sel_tipo = ui.select({"list": "Simple list", "numbers": "Numbers"},
+                                          value="list", label="Payload type",
+                                          on_change=self.al_cambiar_tipo).classes("w-40")
+                self.lbl_count = ui.label("Payload count: 0").classes("text-sm text-gray-600")
+                self.lbl_reqs = ui.label("Request count: 0").classes("text-sm text-gray-600")
+
+            # Payload Options [Simple list]: la caja + utilidades (incluye cargar de archivo).
+            self.cont_lista = ui.column().classes("w-full gap-2")
+            with self.cont_lista:
+                ui.label("Payload Options [Simple list]").classes("text-sm font-bold text-orange-700")
+                self.caja_valores = caja_texto("Payloads (one per line)", filas=10)
+                self.caja_valores.on_value_change(self.al_editar_payloads)
+                with ui.row().classes("items-center gap-2"):
+                    self._boton_cargar_archivo()
+                    ui.button("Clear", on_click=self.limpiar_payloads).props("outline size=sm")
+                    ui.button("Deduplicate", on_click=self.deduplicar).props("outline size=sm")
+                    self.caja_add = ui.input(placeholder="Add a new item").props("dense outlined").classes("w-48")
+                    ui.button("Add", on_click=self.agregar_item).props("outline size=sm")
+
+            # Payload Options [Numbers]: rango desde/hasta/paso (oculto hasta elegir el tipo).
+            self.cont_numeros = ui.column().classes("w-full gap-2")
+            with self.cont_numeros:
+                ui.label("Payload Options [Numbers]").classes("text-sm font-bold text-orange-700")
+                with ui.row().classes("items-center gap-2"):
+                    self.num_desde = ui.number("From", value=1, step=1).classes("w-28")
+                    self.num_hasta = ui.number("To", value=100, step=1).classes("w-28")
+                    self.num_paso = ui.number("Step", value=1, step=1).classes("w-24")
+                    for c in (self.num_desde, self.num_hasta, self.num_paso):
+                        c.on_value_change(self.al_editar_numeros)
+            self.cont_numeros.set_visibility(False)
+
             with ui.row().classes("items-center gap-4"):
                 self.codificar = ui.checkbox("URL-encode payloads", value=True)
                 self.rps = ui.number("Max per second (0 = no limit)", value=0, min=0, step=1).classes("w-56")
+
+    def _boton_cargar_archivo(self):
+        """Botón "Load from file" con file picker en JS puro (sin roundtrip WebSocket, igual
+        que el Comparer): input file oculto + botón que lo dispara y manda el texto por evento."""
+        ui.html('''
+        <input type="file" id="fi-intruder" style="display:none" accept="*/*"
+          onchange="var f=this.files[0];if(!f)return;var r=new FileReader();
+            r.onload=function(e){emitEvent('file_intruder',{n:f.name,c:e.target.result})};
+            r.readAsText(f);this.value=''">
+        <button onclick="document.getElementById('fi-intruder').click()"
+          class="q-btn q-btn--outline q-btn--rectangle q-btn--actionable q-focusable q-hoverable"
+          style="padding:4px 10px;font-size:13px;border:1px solid currentColor;border-radius:4px">
+          <span class="q-btn__content row items-center no-wrap">
+            <i class="material-icons" style="font-size:1.1em;margin-right:4px">folder_open</i>Load from file
+          </span>
+        </button>''', sanitize=False)
+        ui.on('file_intruder', lambda e: self._archivo_cargado(e.args))
+
+    def _archivo_cargado(self, args):
+        """Llega el contenido del archivo elegido: pasa el set a "Simple list" y lo carga."""
+        contenido = args.get("c", "") if isinstance(args, dict) else ""
+        nombre = args.get("n", "file") if isinstance(args, dict) else "file"
+        self.sel_tipo.value = "list"   # dispara al_cambiar_tipo (muestra la caja)
+        self.caja_valores.value = contenido
+        self.al_editar_payloads()
+        n = len([v for v in contenido.splitlines() if v != ""])
+        ui.notify(f"Loaded {n} payloads from '{nombre}'")
+
+    # ----- Acciones de Payloads (sets, tipos, utilidades) -----
+
+    def al_cambiar_set(self, evento):
+        """Cambió el "Payload set": se vuelca ese set al editor (el anterior ya se fue
+        guardando solo en cada edición)."""
+        if evento.value is None:
+            return
+        self.set_actual = evento.value
+        self._cargar_set_en_editor()
+        self.actualizar_contadores()
+
+    def al_cambiar_tipo(self, *_):
+        if self._cargando:
+            return
+        self.payload_sets[self.set_actual]["tipo"] = self.sel_tipo.value
+        self._toggle_tipo()
+        self.actualizar_contadores()
+
+    def al_editar_payloads(self, *_):
+        if self._cargando:
+            return
+        self.payload_sets[self.set_actual]["texto"] = self.caja_valores.value or ""
+        self.actualizar_contadores()
+
+    def al_editar_numeros(self, *_):
+        if self._cargando:
+            return
+        s = self.payload_sets[self.set_actual]
+        s["desde"], s["hasta"], s["paso"] = self.num_desde.value, self.num_hasta.value, self.num_paso.value
+        self.actualizar_contadores()
+
+    def _cargar_set_en_editor(self):
+        """Vuelca los datos del set elegido a los controles (sin re-guardar mientras tanto)."""
+        s = self.payload_sets.get(self.set_actual, {})
+        self._cargando = True
+        self.sel_tipo.value = s.get("tipo", "list")
+        self.caja_valores.value = s.get("texto", "")
+        self.num_desde.value = s.get("desde", 1)
+        self.num_hasta.value = s.get("hasta", 100)
+        self.num_paso.value = s.get("paso", 1)
+        self._cargando = False
+        self._toggle_tipo()
+
+    def _toggle_tipo(self):
+        es_num = self.sel_tipo.value == "numbers"
+        self.cont_numeros.set_visibility(es_num)
+        self.cont_lista.set_visibility(not es_num)
+
+    def actualizar_sets(self):
+        """Ajusta la cantidad de payload sets según el modo y las posiciones: 1 en
+        sniper/battering, uno por posición en pitchfork/cluster. Conserva lo ya cargado."""
+        posiciones = (self.caja_plantilla.value or "").count(MARCA) // 2
+        n = max(1, posiciones) if self.modo.value in intruder.MODOS_VARIAS_LISTAS else 1
+        for i in range(1, n + 1):
+            self.payload_sets.setdefault(i, {"tipo": "list", "texto": "", "desde": 1, "hasta": 100, "paso": 1})
+        opciones = {i: str(i) for i in range(1, n + 1)}
+        valor = self.set_actual if self.set_actual in opciones else 1
+        self.set_actual = valor
+        self.sel_set.set_options(opciones, value=valor)
+        self._cargar_set_en_editor()
+        self.actualizar_contadores()
+
+    def valores_de_set(self, i):
+        """Lista de payloads de un set (resuelve "numbers" a su rango)."""
+        s = self.payload_sets.get(i)
+        if not s:
+            return []
+        if s["tipo"] == "numbers":
+            return intruder.generar_numeros(s["desde"], s["hasta"], s["paso"])
+        return [v for v in (s["texto"] or "").splitlines() if v != ""]
+
+    def listas_para_ataque(self, posiciones):
+        """Arma las listas de valores que espera intruder.generar según el modo."""
+        if self.modo.value in intruder.MODOS_VARIAS_LISTAS:
+            return [self.valores_de_set(i + 1) for i in range(max(1, posiciones))]
+        return [self.valores_de_set(1)]
+
+    def actualizar_contadores(self):
+        posiciones = (self.caja_plantilla.value or "").count(MARCA) // 2
+        self.lbl_count.text = f"Payload count: {len(self.valores_de_set(self.set_actual))}"
+        total = intruder.estimar_peticiones(self.modo.value, posiciones, self.listas_para_ataque(posiciones))
+        self.lbl_reqs.text = f"Request count: {total}"
+
+    def limpiar_payloads(self):
+        self.caja_valores.value = ""
+        self.al_editar_payloads()
+
+    def deduplicar(self):
+        """Saca duplicados de la lista manteniendo el orden (como Burp)."""
+        vistos, salida = set(), []
+        for linea in (self.caja_valores.value or "").splitlines():
+            if linea not in vistos:
+                vistos.add(linea)
+                salida.append(linea)
+        self.caja_valores.value = "\n".join(salida)
+        self.al_editar_payloads()
+
+    def agregar_item(self):
+        """Agrega una línea nueva a la lista (campo "Add a new item")."""
+        nuevo = (self.caja_add.value or "").strip()
+        if not nuevo:
+            return
+        actual = self.caja_valores.value or ""
+        self.caja_valores.value = (actual + "\n" + nuevo) if actual else nuevo
+        self.caja_add.value = ""
+        self.al_editar_payloads()
 
     # ----- Acciones de Positions -----
 
@@ -264,10 +435,6 @@ class Fuzzer:
         self.al_cambiar_modo()
 
     def al_cambiar_modo(self, *_):
-        varias = self.modo.value in intruder.MODOS_VARIAS_LISTAS
-        posiciones = (self.caja_plantilla.value or "").count(MARCA) // 2
-        # La 2ª caja de valores solo se muestra en pitchfork/cluster con 2+ posiciones
-        self.caja_valores2.set_visibility(varias and posiciones >= 2)
         textos = {
             "sniper": "One payload at a time in each position (the others keep their original value).",
             "battering": "The same payload in every position at once.",
@@ -275,6 +442,9 @@ class Fuzzer:
             "cluster": "One list per position; tries every combination.",
         }
         self.ayuda_modo.text = textos.get(self.modo.value, "")
+        # El modo/las posiciones cambian cuántos payload sets hay (uno por posición en
+        # pitchfork/cluster), así que se recalculan.
+        self.actualizar_sets()
 
     def pedir_detener(self):
         self.detener = True
@@ -283,17 +453,6 @@ class Fuzzer:
         self.dialogo_titulo.text = f"Result #{n}"
         self.dialogo_caja.value = self.respuestas.get(n, "")
         self.dialogo.open()
-
-    def _listas(self, posiciones):
-        """Arma las listas de valores según el modo (una o varias)."""
-        v1 = [v for v in (self.caja_valores.value or "").splitlines() if v != ""]
-        if self.modo.value in intruder.MODOS_VARIAS_LISTAS and posiciones >= 2:
-            v2 = [v for v in (self.caja_valores2.value or "").splitlines() if v != ""]
-            # pitchfork/cluster con N posiciones: la 1ª lista vale para la 1ª, la 2ª para el resto
-            return [v1] + [v2] * (posiciones - 1)
-        if self.modo.value in intruder.MODOS_VARIAS_LISTAS:
-            return [v1]  # una sola posición
-        return [v1]
 
     async def iniciar(self):
         if self.corriendo:
@@ -305,7 +464,8 @@ class Fuzzer:
         codificar = (lambda v: quote(v, safe="")) if self.codificar.value else None
         posiciones = plantilla.count(MARCA) // 2
         try:
-            trozos, tandas, total = intruder.generar(plantilla, self.modo.value, self._listas(posiciones), codificar)
+            trozos, tandas, total = intruder.generar(
+                plantilla, self.modo.value, self.listas_para_ataque(posiciones), codificar)
         except ValueError as error:
             ui.notify(str(error), type="warning")
             return
