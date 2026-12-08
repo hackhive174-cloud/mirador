@@ -1311,6 +1311,27 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
 
 ---
 
+## Intruder estilo Burp — Resource Pool (Fase D)
+
+**Qué cambió** (solo interfaz; `mirador/interfaz/fuzzer.py`)
+- Sub-pestaña nueva **Resource Pool** (como Burp):
+  - **Concurrent requests**: cuántas peticiones van **en paralelo** (por defecto 10, máx 50). Antes el
+    Intruder enviaba de a una.
+  - **Max per second**: límite opcional por segundo (se mudó acá desde Payloads; 0 = sin límite).
+- Por debajo: semáforo que frena cuántas están "en el aire" a la vez; la pausa entre lanzamientos
+  respeta el máximo por segundo. La tabla ordena por **#**, así que el orden de llegada no importa.
+
+**Cómo probar**
+1. Cargá un ataque grande (ej. Numbers 1..200) con 1 posición.
+2. **Resource Pool → Concurrent requests = 1** → **Start attack**: las filas aparecen de a una (lento).
+3. Subí a **20** y volvé a correr: termina mucho más rápido.
+4. Poné **Max per second = 5**: el ritmo se frena a ~5/seg aunque la concurrencia sea alta.
+5. **Stop** a mitad: deja de lanzar nuevas; las que ya estaban en vuelo terminan.
+
+⚠ Ojo con los **límites del programa** de bug bounty: bajá la concurrencia / el máx por segundo si hace falta.
+
+---
+
 ## Resumen: qué probar en cada fase
 
 Cada fase tiene su sección arriba con los pasos exactos. En orden:

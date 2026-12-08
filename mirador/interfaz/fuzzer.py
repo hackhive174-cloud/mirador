@@ -153,6 +153,7 @@ class Fuzzer:
             with ui.tabs().props("dense align=left no-caps").classes("text-sm") as subtabs:
                 tab_pos = ui.tab("Positions")
                 tab_pay = ui.tab("Payloads")
+                tab_pool = ui.tab("Resource Pool")
                 tab_opt = ui.tab("Options")
             with ui.row().classes("items-center gap-2 flex-none"):
                 self.progreso = ui.label("").classes("text-sm text-gray-600")
@@ -165,6 +166,8 @@ class Fuzzer:
                 self._panel_positions()
             with ui.tab_panel(tab_pay).classes("p-0"):
                 self._panel_payloads()
+            with ui.tab_panel(tab_pool).classes("p-0"):
+                self._panel_pool()
             with ui.tab_panel(tab_opt).classes("p-0"):
                 self._panel_options()
 
@@ -248,7 +251,19 @@ class Fuzzer:
 
             with ui.row().classes("items-center gap-4"):
                 self.codificar = ui.checkbox("URL-encode payloads", value=True)
-                self.rps = ui.number("Max per second (0 = no limit)", value=0, min=0, step=1).classes("w-56")
+
+    # ----- Sub-pestaña Resource Pool (concurrencia / throttling, estilo Burp) -----
+
+    def _panel_pool(self):
+        with ui.column().classes("w-full gap-2 p-2"):
+            ui.label("Resource Pool").classes("text-sm font-bold text-orange-700")
+            ui.label("How many requests run at the same time, and an optional rate limit. "
+                     "Lower them to respect a program's rules.").classes("text-xs text-gray-500")
+            with ui.row().classes("items-center gap-4"):
+                self.concurrencia = ui.number("Concurrent requests", value=10, min=1, max=50,
+                                              step=1).classes("w-56")
+                self.rps = ui.number("Max per second (0 = no limit)", value=0, min=0,
+                                     step=1).classes("w-56")
 
     # ----- Sub-pestaña Options (Grep - Match / Extract, estilo Burp) -----
 
@@ -503,22 +518,27 @@ class Fuzzer:
         self.respuestas = {}
         self.tabla.rows = []
         self.tabla.update()
-        # Máx. por segundo -> pausa mínima entre envíos
-        rps = self.rps.value or 0
-        pausa = (1.0 / rps) if rps > 0 else 0
 
-        try:
-            for n, (posicion, valores) in enumerate(tandas):
+        # Resource Pool: cuántas peticiones van en paralelo + límite opcional por segundo.
+        # El semáforo frena cuántas están "en el aire" a la vez; la pausa entre lanzamientos
+        # respeta el máximo por segundo. La tabla ordena por # así que el orden de llegada da igual.
+        concurrencia = max(1, min(int(self.concurrencia.value or 1), 50))
+        rps = self.rps.value or 0
+        pausa_lanzar = (1.0 / rps) if rps > 0 else 0
+        semaforo = asyncio.Semaphore(concurrencia)
+        total_tandas = len(tandas)
+        self._hechas = 0
+
+        async def correr(n, posicion, valores):
+            async with semaforo:
                 if self.detener:
-                    break
-                inicio = asyncio.get_event_loop().time()
-                self.progreso.text = f"{n}/{total}..."
+                    return
                 texto = intruder.texto_de(trozos, valores)
                 etiqueta = "original" if n == 0 else ", ".join(valores)
                 r = await http_crudo.enviar(texto, "fuzzer")
-
                 if "error" in r:
-                    fila = {"n": n, "posicion": posicion, "valor": etiqueta, "status": "ERROR", "largo": 0, "milis": 0}
+                    fila = {"n": n, "posicion": posicion, "valor": etiqueta,
+                            "status": "ERROR", "largo": 0, "milis": 0}
                     self.respuestas[n] = r["error"]
                 else:
                     fila = {"n": n, "posicion": posicion, "valor": etiqueta,
@@ -532,12 +552,20 @@ class Fuzzer:
                     for i, p in enumerate(patrones):
                         fila[f"x{i}"] = extraidos.get(p, "")
                 self.tabla.rows.append(fila)
+                self._hechas += 1
+                self.progreso.text = f"{self._hechas}/{total_tandas}..."
                 self.tabla.update()
 
-                if pausa:
-                    resto = pausa - (asyncio.get_event_loop().time() - inicio)
-                    if resto > 0:
-                        await asyncio.sleep(resto)
+        try:
+            tareas = []
+            for n, (posicion, valores) in enumerate(tandas):
+                if self.detener:
+                    break
+                tareas.append(asyncio.create_task(correr(n, posicion, valores)))
+                if pausa_lanzar:
+                    await asyncio.sleep(pausa_lanzar)
+            # Espera a que terminen todas las que se lanzaron (las frenadas salen solas)
+            await asyncio.gather(*tareas, return_exceptions=True)
         finally:
             self.corriendo = False
             self.boton_iniciar.enable()

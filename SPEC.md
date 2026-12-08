@@ -71,8 +71,14 @@ lo que ya anda; lo que toca el motor se explica antes; código simple y comentad
   Inspector. Send to Intruder / Comparer.
 
 ### Intruder
-- Marcar posiciones con `§valor§`. Modos: sniper, battering ram, pitchfork, cluster bomb.
-  Tabla de resultados. Aviso fuera de scope.
+- Estructura estilo Burp con sub-pestañas **Positions / Payloads / Resource Pool / Options**.
+- **Positions**: marcar con `§valor§`; botonera **Add §** (por selección de texto), **Clear §**,
+  **Auto §** (marca todos los params), **Refresh**. Modos: sniper, battering ram, pitchfork, cluster bomb.
+- **Payloads**: payload sets (uno por posición en pitchfork/cluster), tipos **Simple list** y
+  **Numbers** (rango), contadores en vivo, **Load from file**, Clear, Deduplicate, Add item.
+- **Resource Pool**: concurrencia (varias en paralelo) + límite por segundo.
+- **Options**: **Grep - Match** (columna ✓ por término) y **Grep - Extract** (columna por regex).
+- Tabla de resultados (con columnas dinámicas de grep), ver respuesta, aviso fuera de scope.
 
 ### Decoder
 - Codificar/decodificar base64, URL, hex, JWT (ida y vuelta).
