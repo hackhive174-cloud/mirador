@@ -47,6 +47,23 @@ CSS = """
 @ui.page("/")
 def pagina():
     ui.add_css(CSS)
+
+    # Dark mode: se recuerda en la base (tabla ajustes, clave "tema"). Al abrir la página
+    # se lee lo guardado y se aplica; al tocar el switch se guarda para la próxima vez.
+    con = db.conectar()
+    try:
+        tema_guardado = db.leer_ajuste(con, "tema", "claro")
+    finally:
+        con.close()
+    modo_oscuro = ui.dark_mode(value=(tema_guardado == "oscuro"))
+
+    def cambiar_tema(oscuro):
+        con = db.conectar()
+        try:
+            db.guardar_ajuste(con, "tema", "oscuro" if oscuro else "claro")
+        finally:
+            con.close()
+
     # De qué grupo es cada panel, y qué sub-pestaña quedó elegida en cada grupo
     # (al volver a Proxy, vuelve a la última que miraste, como Burp)
     grupo_de = {}
@@ -77,6 +94,13 @@ def pagina():
                             for hoja, nombre in subs:
                                 ui.tab(hoja, nombre)
                         filas_sub[grupo] = fila
+            # Esquina superior derecha: switch de dark mode (recuerda la preferencia)
+            with ui.row().classes("shrink-0 items-center gap-1 q-mt-xs"):
+                ui.icon("dark_mode").classes("text-sm")
+                ui.switch(value=(tema_guardado == "oscuro")).props("dense") \
+                    .on_value_change(lambda e: cambiar_tema(e.value)) \
+                    .bind_value(modo_oscuro) \
+                    .tooltip("Dark mode")
 
     def ir_a(hoja):
         """Muestra un panel y marca su pestaña de arriba y su sub-pestaña."""

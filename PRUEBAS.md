@@ -1212,6 +1212,22 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
 
 ---
 
+## Dark mode (switch arriba a la derecha)
+
+**Qué cambió** (solo interfaz; `mirador/interfaz/__main__.py`)
+- En la esquina **superior derecha** del header hay un switch con ícono de luna: prende/apaga el
+  modo oscuro de toda la UI.
+- La preferencia **se recuerda**: se guarda en la base (tabla `ajustes`, clave `tema`) y al volver
+  a abrir el panel arranca como la dejaste.
+
+**Cómo probar**
+1. Abrí `http://127.0.0.1:8081`. Tocá el switch de arriba a la derecha → toda la UI pasa a oscuro.
+2. Recargá la página (F5) → sigue en oscuro (se acordó).
+3. Cerrá y reabrí `mirador-interfaz` (o `mirador.bat`) → sigue en oscuro.
+4. Apagá el switch → vuelve a claro, y también se recuerda.
+
+---
+
 ## Resumen: qué probar en cada fase
 
 Cada fase tiene su sección arriba con los pasos exactos. En orden:
