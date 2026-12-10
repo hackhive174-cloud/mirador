@@ -1,6 +1,7 @@
 # Tests del escáner pasivo (pestaña Issues): la lógica de análisis y la tabla hallazgos.
 #   .\.venv-interfaz\Scripts\python.exe -m unittest tests.test_escaner -v
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -232,6 +233,55 @@ class TestDetectorIdor(unittest.TestCase):
         h = [x for x in escaner.analizar_peticion(_pet("https://s.com/users/1001"))
              if x["clase"] == "idor-candidate"][0]
         self.assertIn("1001", h["evidencia"])
+
+
+FORM = "application/x-www-form-urlencoded"
+
+
+def _post(headers, body=b"email=a@a.com", url="https://s.com/change-email"):
+    """Un POST de formulario con los headers dados (lista de pares)."""
+    return _pet(url, metodo="POST", req_headers=json.dumps(headers), req_body=body)
+
+
+class TestDetectorCsrf(unittest.TestCase):
+    def clases(self, pet):
+        return [h["clase"] for h in escaner.analizar_peticion(pet)]
+
+    def test_form_con_cookie_sin_token(self):
+        pet = _post([["Cookie", "session=abc"], ["Content-Type", FORM]])
+        self.assertIn("csrf-candidate", self.clases(pet))
+
+    def test_con_token_en_el_body_no_salta(self):
+        pet = _post([["Cookie", "session=abc"], ["Content-Type", FORM]],
+                    body=b"email=a@a.com&csrf=xyz")
+        self.assertNotIn("csrf-candidate", self.clases(pet))
+
+    def test_con_token_en_header_no_salta(self):
+        pet = _post([["Cookie", "session=abc"], ["Content-Type", FORM], ["X-CSRF-Token", "xyz"]])
+        self.assertNotIn("csrf-candidate", self.clases(pet))
+
+    def test_sin_cookie_no_salta(self):
+        pet = _post([["Content-Type", FORM]])
+        self.assertNotIn("csrf-candidate", self.clases(pet))
+
+    def test_get_no_salta(self):
+        pet = _pet("https://s.com/change-email", req_headers='[["Cookie", "session=abc"]]')
+        self.assertNotIn("csrf-candidate", self.clases(pet))
+
+    def test_json_no_salta(self):
+        pet = _post([["Cookie", "session=abc"], ["Content-Type", "application/json"]],
+                    body=b'{"email":"a@a.com"}')
+        self.assertNotIn("csrf-candidate", self.clases(pet))
+
+    def test_x_requested_with_no_salta(self):
+        pet = _post([["Cookie", "session=abc"], ["Content-Type", FORM],
+                     ["X-Requested-With", "XMLHttpRequest"]])
+        self.assertNotIn("csrf-candidate", self.clases(pet))
+
+    def test_multipart_con_token_suelto_no_salta(self):
+        pet = _post([["Cookie", "session=abc"], ["Content-Type", "multipart/form-data; boundary=x"]],
+                    body=b'--x\r\nContent-Disposition: form-data; name="csrf_token"\r\n\r\nabc\r\n--x--')
+        self.assertNotIn("csrf-candidate", self.clases(pet))
 
 
 if __name__ == "__main__":

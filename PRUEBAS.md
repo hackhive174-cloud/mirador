@@ -1343,10 +1343,18 @@ no una confirmación.
 - `mirador/guardado/db.py`: tabla nueva `hallazgos` (cuelga de una petición del
   historial) + columna `escaneada` en `peticiones`, con migración automática (las bases
   viejas se actualizan solas al abrir).
-- `mirador/interfaz/escaner.py`: lógica pura. `analizar_peticion(pet)` reusa `revisar.py`
-  para marcar filtraciones en la respuesta (secretos, .git/.env, tokens, stack traces...).
-  `escanear_pendientes(con)` hace una pasada: toma lo que falta revisar, guarda y marca,
-  con dedup por host (anti-ruido). *Los detectores de IDOR/XSS/CSRF vienen después.*
+- `mirador/interfaz/escaner.py`: lógica pura. `analizar_peticion(pet)` corre los
+  detectores; `escanear_pendientes(con)` hace una pasada (toma lo que falta, guarda y
+  marca) con dedup por **firma** (anti-ruido). Detectores actuales:
+  - **disclosure** (reusa `revisar.py`): secretos, .git/.env, tokens, stack traces... en
+    la respuesta. Firma = host (un aviso por host).
+  - **idor-candidate** (info): id controlado por el usuario en la ruta (`/users/1001`,
+    `/download/2.txt`, uuid) o en un parámetro de referencia (`id`, `user_id`...). Firma =
+    host + plantilla de ruta → un aviso por endpoint, no por id. `page`/`limit` no saltan.
+  - **csrf-candidate** (medium): POST/PUT/PATCH/DELETE autenticado por cookie, en forma de
+    formulario, sin token anti-CSRF. Descarta lo no-CSRFeable (sin cookie, JSON,
+    X-Requested-With).
+  - *Faltan: XSS reflejado, privilege-param, mass-assignment, open-redirect, cookie-flags.*
 - `mirador/interfaz/panel_issues.py`: la pestaña + un bucle en segundo plano que corre
   solo (cada 2 s) usando `escanear_pendientes`. Un interruptor **Scanner on** lo prende/apaga.
 - `mirador/interfaz/__main__.py`: pestaña nueva **Issues** (arriba, después de Comparer).
@@ -1367,6 +1375,10 @@ no una confirmación.
    (un JWT en la respuesta debería dar un hallazgo **info** "JWT").
 - [ ] En **Issues** aparece el hallazgo solo, sin recargar (tarda ~2 s), con su chip de
       severidad (rojo/naranja/gris), nombre, método, URL y estado.
+- [ ] Navegando el objetivo local (o cualquier app con login): una URL con id numérico
+      (`/perfil?id=1001`, `/users/1001`, `/download-transcript/2.txt`) aparece como
+      **IDOR candidate** (info), y un POST de formulario autenticado por cookie sin token
+      (ej. cambiar email) como **CSRF candidate** (medium).
 - [ ] El contador de arriba muestra `N issues · x high · y medium · z info`.
 - [ ] Click en una fila → abajo se ve la **evidencia**; **Send to Repeater** la abre en el
       Repeater; **Show in HTTP history** la abre en el Historial.

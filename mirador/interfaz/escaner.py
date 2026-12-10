@@ -106,6 +106,48 @@ def plantilla_ruta(url) -> str:
     return "/".join(segs) or "/"
 
 
+# ---------- CSRF ----------
+
+# Métodos que cambian estado (los que importan para CSRF)
+METODOS_CAMBIO = {"POST", "PUT", "PATCH", "DELETE"}
+
+# Nombres típicos del token anti-CSRF, en el body o la query
+NOMBRES_TOKEN_CSRF = {
+    "csrf", "csrf_token", "csrftoken", "_csrf", "_csrf_token", "xsrf", "xsrf_token",
+    "_token", "authenticity_token", "__requestverificationtoken", "requestverificationtoken",
+    "csrfmiddlewaretoken", "anticsrf", "anti_csrf", "__csrf", "csrf-token",
+}
+
+# Headers que llevan el token anti-CSRF (si está, hay defensa)
+HEADERS_TOKEN_CSRF = {
+    "x-csrf-token", "x-xsrf-token", "x-csrf", "csrf-token", "x-anti-csrf",
+    "x-requestverificationtoken", "x-csrftoken",
+}
+
+# Content-types que un formulario puede mandar cross-site sin disparar preflight CORS.
+# JSON y otros "no simples" requieren preflight -> no son CSRFeables por un form normal.
+CT_FORM = ("application/x-www-form-urlencoded", "multipart/form-data", "text/plain")
+
+
+def _tiene_token_csrf(params, headers, pet) -> bool:
+    """True si la petición trae algo que parece un token anti-CSRF (en params, en un
+    header, o suelto en el body multipart que no podemos parsear campo a campo)."""
+    for nombre, _ in params:
+        if nombre.lower() in NOMBRES_TOKEN_CSRF:
+            return True
+    for par in headers:
+        if len(par) == 2 and (par[0] or "").lower() in HEADERS_TOKEN_CSRF:
+            return True
+    body = _campo(pet, "req_body")
+    if body:
+        if isinstance(body, (bytes, bytearray)):
+            body = body.decode("utf-8", "replace")
+        bajo = body.lower()
+        if any(n in bajo for n in NOMBRES_TOKEN_CSRF):
+            return True
+    return False
+
+
 # ---------- Detectores ----------
 
 def _disclosure(pet) -> list:
@@ -152,10 +194,44 @@ def _idor(pet) -> list:
     }]
 
 
+def _csrf(pet) -> list:
+    """Candidato a CSRF: una petición que cambia estado, autenticada por cookie y en
+    forma de formulario, sin token anti-CSRF. Es lo que un sitio externo podría disparar
+    desde el navegador de la víctima. Solo una pista: confirmar a mano (ver notas).
+
+    Para bajar falsos positivos se descartan los casos que NO son CSRFeables por un
+    formulario: sin cookie (no se mandan credenciales solas), con header custom
+    X-Requested-With (no se puede poner cross-site sin CORS), o con content-type no simple
+    como JSON (requiere preflight CORS)."""
+    metodo = (_campo(pet, "metodo", "") or "").upper()
+    if metodo not in METODOS_CAMBIO:
+        return []
+    headers = _headers(pet)
+    if not _header(headers, "cookie"):
+        return []
+    if _header(headers, "x-requested-with"):
+        return []
+    ct = _header(headers, "content-type").lower()
+    if ct and not any(ct.startswith(f) for f in CT_FORM):
+        return []
+    url = _campo(pet, "url", "")
+    params = _params_query(url) + _params_body(pet, headers)
+    if _tiene_token_csrf(params, headers, pet):
+        return []
+    return [{
+        "clase": "csrf-candidate",
+        "severidad": "medium",
+        "nombre": "CSRF candidate (state change without token)",
+        "evidencia": f"{metodo} {urlsplit(url).path or '/'} — cookie-authenticated form, no CSRF token",
+        "firma": f"{host_de(url)} {plantilla_ruta(url)} csrf",  # uno por endpoint
+    }]
+
+
 # Los detectores que miran la respuesta y/o la request. Se suman de a uno.
 DETECTORES = [
     _disclosure,
     _idor,
+    _csrf,
 ]
 
 
