@@ -1332,6 +1332,39 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
 
 ---
 
+## Issues — escáner pasivo (Paso 1: datos + lógica)
+
+**Qué es.** Un "bot" pasivo: mientras navegás la app por el proxy, Mirador revisa solo
+el tráfico (sin mandar nada nuevo) y junta **posibles** vulnerabilidades en una pestaña
+**Issues** para que vos las confirmes. Es "dónde mirar", no una confirmación.
+
+**Qué cambió en este paso** (sin tocar el motor):
+- `mirador/guardado/db.py`: tabla nueva `hallazgos` (cuelga de una petición del
+  historial) + columna `escaneada` en `peticiones`, con migración automática (las bases
+  viejas se actualizan solas al abrir).
+- `mirador/interfaz/escaner.py`: lógica pura `analizar_peticion(pet)` que reusa
+  `revisar.py` para marcar filtraciones en la respuesta (secretos, .git/.env, tokens,
+  stack traces, etc.). Por ahora solo ese bloque; los detectores de IDOR/XSS/CSRF vienen
+  en el paso siguiente.
+
+**Cómo probar (automático, no necesita UI todavía):**
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_escaner tests.test_revisar -v
+```
+- [ ] Todos en verde.
+- [ ] `test_disclosure_reusa_revisar` y `test_acepta_fila_de_sqlite` confirman que una
+      respuesta con una clave AWS / token de GitHub genera un hallazgo.
+- [ ] `test_no_duplica_mismo_hallazgo` confirma que el mismo hallazgo no se repite.
+
+**Verificación de que NO rompí nada** (el motor quedó intacto; la base migra sola):
+- [ ] Arrancás motor + interfaz como siempre y el Historial, Intercept y Discovery
+      funcionan igual que antes.
+- [ ] La base `datos/mirador.db` abre sin error (se le agregan `hallazgos` y `escaneada`).
+
+> La pestaña **Issues** y el bucle que recorre el historial llegan en el próximo paso.
+
+---
+
 ## Resumen: qué probar en cada fase
 
 Cada fase tiene su sección arriba con los pasos exactos. En orden:

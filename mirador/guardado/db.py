@@ -63,6 +63,27 @@ CREATE TABLE IF NOT EXISTS ajustes (
 )
 """
 
+# Hallazgos del escáner pasivo (pestaña Issues). Cada fila es "posible": señala
+# dónde mirar, no confirma nada. Cuelga de una petición del historial (id_peticion).
+# clase: disclosure, idor-candidate, csrf-candidate, reflected-input, etc.
+# severidad: high, medium o info (mismo orden que revisar.py).
+# estado: lo pone el usuario a medida que revisa (nuevo -> confirmado/descartado).
+# UNIQUE(id_peticion, nombre): si una petición se escanea dos veces, el mismo
+# hallazgo no se duplica (se inserta con INSERT OR IGNORE).
+ESQUEMA_HALLAZGOS = """
+CREATE TABLE IF NOT EXISTS hallazgos (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    id_peticion  INTEGER NOT NULL,
+    clase        TEXT NOT NULL,
+    severidad    TEXT NOT NULL,
+    nombre       TEXT NOT NULL,
+    evidencia    TEXT NOT NULL DEFAULT '',
+    estado       TEXT NOT NULL DEFAULT 'nuevo',
+    fecha        TEXT NOT NULL,
+    UNIQUE(id_peticion, nombre)
+)
+"""
+
 
 def _agregar_columna(con, nombre, definicion, tabla="peticiones") -> None:
     """Las bases creadas con una versión anterior no tienen las columnas nuevas:
@@ -89,6 +110,7 @@ def conectar(ruta=RUTA_DB) -> sqlite3.Connection:
     con.execute(ESQUEMA_AJUSTES)
     con.execute(ESQUEMA_REGLAS)
     con.execute(ESQUEMA_SCOPE)
+    con.execute(ESQUEMA_HALLAZGOS)
     _agregar_columna(con, "origen", "TEXT NOT NULL DEFAULT 'proxy'")
     _agregar_columna(con, "marcada", "INTEGER NOT NULL DEFAULT 0")
     _agregar_columna(con, "intercepto", "TEXT NOT NULL DEFAULT ''")
@@ -98,6 +120,8 @@ def conectar(ruta=RUTA_DB) -> sqlite3.Connection:
     # Notas y tags por petición (Fase 6). tags: texto libre separado por comas.
     _agregar_columna(con, "nota", "TEXT NOT NULL DEFAULT ''")
     _agregar_columna(con, "tags", "TEXT NOT NULL DEFAULT ''")
+    # 1 si el escáner pasivo (Issues) ya revisó esta petición. Así no la re-analiza.
+    _agregar_columna(con, "escaneada", "INTEGER NOT NULL DEFAULT 0")
     # Match & Replace como Burp: orden (botones Up/Down) y comentario por regla.
     # Las reglas viejas tienen orden 0: se ordenan por id, como antes.
     _agregar_columna(con, "orden", "INTEGER NOT NULL DEFAULT 0", tabla="reglas")
@@ -413,3 +437,103 @@ def obtener(con, id_peticion):
     return con.execute(
         "SELECT * FROM peticiones WHERE id = ?", (id_peticion,)
     ).fetchone()
+
+
+# ---------- Hallazgos del escáner pasivo (pestaña Issues) ----------
+
+def peticiones_sin_escanear(con, limite=200) -> list:
+    """Peticiones que ya tienen respuesta y que el escáner todavía no revisó.
+    Trae la fila completa (con bodies) porque el escáner necesita el body para
+    analizar. Deja afuera los frames de WebSocket (status NULL)."""
+    return con.execute(
+        "SELECT * FROM peticiones WHERE escaneada = 0 AND status IS NOT NULL"
+        " ORDER BY id LIMIT ?",
+        (limite,),
+    ).fetchall()
+
+
+def marcar_escaneada(con, ids) -> None:
+    """Marca una o varias peticiones como ya revisadas por el escáner."""
+    con.executemany(
+        "UPDATE peticiones SET escaneada = 1 WHERE id = ?",
+        [(i,) for i in ids],
+    )
+    con.commit()
+
+
+def guardar_hallazgo(con, id_peticion, clase, severidad, nombre, evidencia="") -> int:
+    """Guarda un hallazgo colgado de una petición. Si ya existe el mismo
+    (misma petición y mismo nombre), no lo duplica. Devuelve el id nuevo, o 0
+    si ya estaba."""
+    cursor = con.execute(
+        "INSERT OR IGNORE INTO hallazgos (id_peticion, clase, severidad, nombre, evidencia, fecha)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            id_peticion,
+            clase,
+            severidad,
+            nombre,
+            evidencia,
+            datetime.now().isoformat(timespec="seconds"),
+        ),
+    )
+    con.commit()
+    return cursor.lastrowid if cursor.rowcount else 0
+
+
+def hay_hallazgo(con, nombre, host) -> bool:
+    """True si ya hay un hallazgo con ese nombre en alguna petición de ese host.
+    Lo usa el escáner para no repetir la misma señal una y otra vez (anti-ruido).
+    host se compara contra la url de la petición con LIKE."""
+    patron = f"%//{host}/%"
+    fila = con.execute(
+        "SELECT 1 FROM hallazgos h JOIN peticiones p ON p.id = h.id_peticion"
+        " WHERE h.nombre = ? AND p.url LIKE ? LIMIT 1",
+        (nombre, patron),
+    ).fetchone()
+    return fila is not None
+
+
+def hallazgos(con, estado=None, severidad=None) -> list:
+    """Lista los hallazgos con datos de su petición (metodo, url, origen), del
+    más nuevo al más viejo. Se puede filtrar por estado y/o severidad."""
+    condiciones, valores = [], []
+    if estado:
+        condiciones.append("h.estado = ?")
+        valores.append(estado)
+    if severidad:
+        condiciones.append("h.severidad = ?")
+        valores.append(severidad)
+    donde = "WHERE " + " AND ".join(condiciones) if condiciones else ""
+    return con.execute(
+        "SELECT h.id, h.id_peticion, h.clase, h.severidad, h.nombre, h.evidencia,"
+        " h.estado, h.fecha, p.metodo, p.url, p.origen"
+        " FROM hallazgos h JOIN peticiones p ON p.id = h.id_peticion"
+        f" {donde} ORDER BY h.id DESC",
+        valores,
+    ).fetchall()
+
+
+def cambiar_estado_hallazgo(con, id_hallazgo, estado) -> None:
+    con.execute("UPDATE hallazgos SET estado = ? WHERE id = ?", (estado, id_hallazgo))
+    con.commit()
+
+
+def borrar_hallazgo(con, id_hallazgo) -> None:
+    con.execute("DELETE FROM hallazgos WHERE id = ?", (id_hallazgo,))
+    con.commit()
+
+
+def contar_hallazgos(con) -> dict:
+    """Devuelve cuántos hallazgos hay por severidad y el total:
+    {"total": n, "high": n, "medium": n, "info": n}."""
+    filas = con.execute(
+        "SELECT severidad, count(*) FROM hallazgos GROUP BY severidad"
+    ).fetchall()
+    por_sev = {s: c for s, c in filas}
+    return {
+        "total": sum(por_sev.values()),
+        "high": por_sev.get("high", 0),
+        "medium": por_sev.get("medium", 0),
+        "info": por_sev.get("info", 0),
+    }

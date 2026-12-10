@@ -1,0 +1,135 @@
+# Tests del escáner pasivo (pestaña Issues): la lógica de análisis y la tabla hallazgos.
+#   .\.venv-interfaz\Scripts\python.exe -m unittest tests.test_escaner -v
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from mirador.guardado import db
+from mirador.interfaz import escaner
+
+URL = "https://sitio.com/x"
+
+
+def pet(**campos):
+    """Arma una petición de prueba (como dict) con valores por defecto."""
+    base = {
+        "metodo": "GET",
+        "url": URL,
+        "req_headers": "[]",
+        "req_body": None,
+        "status": 200,
+        "resp_headers": "[]",
+        "resp_body": None,
+    }
+    base.update(campos)
+    return base
+
+
+class TestAnalizarPeticion(unittest.TestCase):
+    def test_disclosure_reusa_revisar(self):
+        h = escaner.analizar_peticion(pet(resp_body=b"aws_key='AKIAIOSFODNN7EXAMPLE'"))
+        self.assertEqual(len(h), 1)
+        self.assertEqual(h[0]["clase"], "disclosure")
+        self.assertEqual(h[0]["severidad"], "high")
+        self.assertEqual(h[0]["nombre"], "AWS access key")
+
+    def test_respuesta_limpia_no_da_nada(self):
+        self.assertEqual(escaner.analizar_peticion(pet(resp_body=b"<html>ok</html>")), [])
+
+    def test_body_vacio(self):
+        self.assertEqual(escaner.analizar_peticion(pet(resp_body=None)), [])
+        self.assertEqual(escaner.analizar_peticion(pet(resp_body=b"")), [])
+
+    def test_mas_grave_primero(self):
+        body = b"host 10.0.0.5\n-----BEGIN PRIVATE KEY-----"
+        sev = [h["severidad"] for h in escaner.analizar_peticion(pet(resp_body=body))]
+        self.assertEqual(sev, ["high", "info"])
+
+    def test_acepta_fila_de_sqlite(self):
+        # Una fila real de la base también tiene que servir (no solo un dict)
+        with tempfile.TemporaryDirectory() as carpeta:
+            con = db.conectar(Path(carpeta) / "p.db")
+            idp = db.guardar_peticion(con, "GET", URL, [], None)
+            db.guardar_respuesta(con, idp, 200, [], b"token: ghp_" + b"a" * 36)
+            fila = db.obtener(con, idp)
+            h = escaner.analizar_peticion(fila)
+            self.assertEqual(h[0]["nombre"], "GitHub token")
+            con.close()
+
+
+class TestTablaHallazgos(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.con = db.conectar(Path(self.dir.name) / "p.db")
+        # Una petición de la que colgar los hallazgos
+        self.idp = db.guardar_peticion(self.con, "GET", URL, [], None)
+        db.guardar_respuesta(self.con, self.idp, 200, [], b"x")
+
+    def tearDown(self):
+        self.con.close()
+        self.dir.cleanup()
+
+    def test_guardar_listar_y_filtrar(self):
+        db.guardar_hallazgo(self.con, self.idp, "disclosure", "high", "AWS access key", "AKIA...")
+        db.guardar_hallazgo(self.con, self.idp, "idor-candidate", "info", "idor-candidate", "id=1001")
+        todos = db.hallazgos(self.con)
+        self.assertEqual(len(todos), 2)
+        # Trae datos de la petición (join)
+        self.assertEqual(todos[0]["url"], URL)
+        self.assertEqual(len(db.hallazgos(self.con, severidad="high")), 1)
+        self.assertEqual(len(db.hallazgos(self.con, estado="nuevo")), 2)
+
+    def test_no_duplica_mismo_hallazgo(self):
+        primero = db.guardar_hallazgo(self.con, self.idp, "disclosure", "high", "AWS access key", "a")
+        repetido = db.guardar_hallazgo(self.con, self.idp, "disclosure", "high", "AWS access key", "b")
+        self.assertTrue(primero)
+        self.assertEqual(repetido, 0)  # ya estaba
+        self.assertEqual(len(db.hallazgos(self.con)), 1)
+
+    def test_cambiar_estado_y_borrar(self):
+        hid = db.guardar_hallazgo(self.con, self.idp, "disclosure", "high", "AWS access key")
+        db.cambiar_estado_hallazgo(self.con, hid, "confirmado")
+        self.assertEqual(db.hallazgos(self.con)[0]["estado"], "confirmado")
+        db.borrar_hallazgo(self.con, hid)
+        self.assertEqual(db.hallazgos(self.con), [])
+
+    def test_contar_por_severidad(self):
+        db.guardar_hallazgo(self.con, self.idp, "disclosure", "high", "AWS access key")
+        db.guardar_hallazgo(self.con, self.idp, "x", "medium", "phpinfo() page")
+        db.guardar_hallazgo(self.con, self.idp, "y", "info", "JWT")
+        c = db.contar_hallazgos(self.con)
+        self.assertEqual(c, {"total": 3, "high": 1, "medium": 1, "info": 1})
+
+    def test_hay_hallazgo_por_host(self):
+        db.guardar_hallazgo(self.con, self.idp, "disclosure", "info", "JWT", "eyJ...")
+        self.assertTrue(db.hay_hallazgo(self.con, "JWT", "sitio.com"))
+        self.assertFalse(db.hay_hallazgo(self.con, "JWT", "otro.com"))
+        self.assertFalse(db.hay_hallazgo(self.con, "AWS access key", "sitio.com"))
+
+
+class TestPeticionesSinEscanear(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.con = db.conectar(Path(self.dir.name) / "p.db")
+
+    def tearDown(self):
+        self.con.close()
+        self.dir.cleanup()
+
+    def test_solo_las_que_tienen_respuesta_y_no_escaneadas(self):
+        con_resp = db.guardar_peticion(self.con, "GET", URL, [], None)
+        db.guardar_respuesta(self.con, con_resp, 200, [], b"hola")
+        db.guardar_peticion(self.con, "GET", URL + "/sin-respuesta", [], None)  # status NULL
+        pendientes = db.peticiones_sin_escanear(self.con)
+        self.assertEqual([p["id"] for p in pendientes], [con_resp])
+
+    def test_marcar_escaneada_la_saca_de_la_lista(self):
+        idp = db.guardar_peticion(self.con, "GET", URL, [], None)
+        db.guardar_respuesta(self.con, idp, 200, [], b"hola")
+        db.marcar_escaneada(self.con, [idp])
+        self.assertEqual(db.peticiones_sin_escanear(self.con), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
