@@ -1332,36 +1332,51 @@ asistente (se escribieron el `.json` y el `.txt` con la petición y el programa)
 
 ---
 
-## Issues — escáner pasivo (Paso 1: datos + lógica)
+## Issues — escáner pasivo (el "bot")
 
 **Qué es.** Un "bot" pasivo: mientras navegás la app por el proxy, Mirador revisa solo
-el tráfico (sin mandar nada nuevo) y junta **posibles** vulnerabilidades en una pestaña
-**Issues** para que vos las confirmes. Es "dónde mirar", no una confirmación.
+el tráfico (sin mandar nada nuevo y sin tocar el motor) y junta **posibles**
+vulnerabilidades en la pestaña **Issues** para que vos las confirmes. Es "dónde mirar",
+no una confirmación.
 
-**Qué cambió en este paso** (sin tocar el motor):
+**Qué cambió** (sin tocar `mirador/motor/`):
 - `mirador/guardado/db.py`: tabla nueva `hallazgos` (cuelga de una petición del
   historial) + columna `escaneada` en `peticiones`, con migración automática (las bases
   viejas se actualizan solas al abrir).
-- `mirador/interfaz/escaner.py`: lógica pura `analizar_peticion(pet)` que reusa
-  `revisar.py` para marcar filtraciones en la respuesta (secretos, .git/.env, tokens,
-  stack traces, etc.). Por ahora solo ese bloque; los detectores de IDOR/XSS/CSRF vienen
-  en el paso siguiente.
+- `mirador/interfaz/escaner.py`: lógica pura. `analizar_peticion(pet)` reusa `revisar.py`
+  para marcar filtraciones en la respuesta (secretos, .git/.env, tokens, stack traces...).
+  `escanear_pendientes(con)` hace una pasada: toma lo que falta revisar, guarda y marca,
+  con dedup por host (anti-ruido). *Los detectores de IDOR/XSS/CSRF vienen después.*
+- `mirador/interfaz/panel_issues.py`: la pestaña + un bucle en segundo plano que corre
+  solo (cada 2 s) usando `escanear_pendientes`. Un interruptor **Scanner on** lo prende/apaga.
+- `mirador/interfaz/__main__.py`: pestaña nueva **Issues** (arriba, después de Comparer).
 
-**Cómo probar (automático, no necesita UI todavía):**
+**Cómo probar (automático):**
 ```powershell
 .\.venv-interfaz\Scripts\python.exe -m unittest tests.test_escaner tests.test_revisar -v
 ```
-- [ ] Todos en verde.
-- [ ] `test_disclosure_reusa_revisar` y `test_acepta_fila_de_sqlite` confirman que una
-      respuesta con una clave AWS / token de GitHub genera un hallazgo.
-- [ ] `test_no_duplica_mismo_hallazgo` confirma que el mismo hallazgo no se repite.
+- [ ] Todos en verde (incluye `test_escanea_guarda_y_marca`, `test_dedup_mismo_host...`).
+
+**Cómo probar (manual, end-to-end):**
+1. Arrancá todo (`.\mirador.bat`) o motor + interfaz por separado.
+2. Abrí **http://127.0.0.1:8081** → aparece la pestaña **Issues** (arriba, después de Comparer).
+3. Generá tráfico con filtraciones a propósito (Terminal 3), por ejemplo:
+   ```powershell
+   curl.exe -x http://127.0.0.1:8080 "http://httpbin.org/response-headers?x=eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.zzz"
+   ```
+   (un JWT en la respuesta debería dar un hallazgo **info** "JWT").
+- [ ] En **Issues** aparece el hallazgo solo, sin recargar (tarda ~2 s), con su chip de
+      severidad (rojo/naranja/gris), nombre, método, URL y estado.
+- [ ] El contador de arriba muestra `N issues · x high · y medium · z info`.
+- [ ] Click en una fila → abajo se ve la **evidencia**; **Send to Repeater** la abre en el
+      Repeater; **Show in HTTP history** la abre en el Historial.
+- [ ] Cambiar el **State** a `descartado` y con **Hide dismissed** prendido, desaparece.
+- [ ] Apagar **Scanner on**: deja de aparecer tráfico nuevo como hallazgo; prenderlo, sigue.
+- [ ] El mismo tipo de hallazgo en varias páginas del **mismo host** aparece **una sola vez**.
 
 **Verificación de que NO rompí nada** (el motor quedó intacto; la base migra sola):
-- [ ] Arrancás motor + interfaz como siempre y el Historial, Intercept y Discovery
-      funcionan igual que antes.
+- [ ] Historial, Intercept y Discovery funcionan igual que antes.
 - [ ] La base `datos/mirador.db` abre sin error (se le agregan `hallazgos` y `escaneada`).
-
-> La pestaña **Issues** y el bucle que recorre el historial llegan en el próximo paso.
 
 ---
 

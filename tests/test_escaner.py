@@ -131,5 +131,50 @@ class TestPeticionesSinEscanear(unittest.TestCase):
         self.assertEqual(db.peticiones_sin_escanear(self.con), [])
 
 
+class TestEscanearPendientes(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.con = db.conectar(Path(self.dir.name) / "p.db")
+
+    def tearDown(self):
+        self.con.close()
+        self.dir.cleanup()
+
+    def _peticion(self, url, resp_body):
+        idp = db.guardar_peticion(self.con, "GET", url, [], None)
+        db.guardar_respuesta(self.con, idp, 200, [], resp_body)
+        return idp
+
+    def test_host_de(self):
+        self.assertEqual(escaner.host_de("https://Sitio.com:8443/x?a=1"), "sitio.com")
+        self.assertEqual(escaner.host_de("no-es-url"), "")
+
+    def test_escanea_guarda_y_marca(self):
+        idp = self._peticion("https://sitio.com/x", b"aws='AKIAIOSFODNN7EXAMPLE'")
+        nuevos = escaner.escanear_pendientes(self.con)
+        self.assertEqual(nuevos, 1)
+        self.assertEqual(db.hallazgos(self.con)[0]["nombre"], "AWS access key")
+        # ya quedó marcada: una segunda pasada no vuelve a escanearla
+        self.assertEqual(escaner.escanear_pendientes(self.con), 0)
+        self.assertEqual(db.peticiones_sin_escanear(self.con), [])
+        self.assertEqual(idp, db.hallazgos(self.con)[0]["id_peticion"])
+
+    def test_dedup_mismo_host_distinta_peticion(self):
+        # El mismo secreto en dos páginas del mismo host = un solo aviso (anti-ruido)
+        self._peticion("https://sitio.com/a", b"token: ghp_" + b"a" * 36)
+        self._peticion("https://sitio.com/b", b"token: ghp_" + b"b" * 36)
+        escaner.escanear_pendientes(self.con)
+        self.assertEqual(len(db.hallazgos(self.con, severidad="high")), 1)
+
+    def test_distinto_host_si_se_guarda(self):
+        self._peticion("https://uno.com/a", b"token: ghp_" + b"a" * 36)
+        self._peticion("https://dos.com/a", b"token: ghp_" + b"b" * 36)
+        escaner.escanear_pendientes(self.con)
+        self.assertEqual(len(db.hallazgos(self.con)), 2)
+
+    def test_sin_pendientes_no_hace_nada(self):
+        self.assertEqual(escaner.escanear_pendientes(self.con), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

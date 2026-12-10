@@ -17,6 +17,7 @@ from mirador.interfaz.fuzzer import Fuzzer
 from mirador.interfaz.git_expuesto import GitExpuesto
 from mirador.interfaz.historial import Historial
 from mirador.interfaz.interceptar import Intercept
+from mirador.interfaz.panel_issues import Issues
 from mirador.interfaz.panel_scope import PanelScope
 from mirador.interfaz.reglas import Reglas
 from mirador.interfaz.repetidor import Repetidor
@@ -34,6 +35,7 @@ GRUPOS = [
     ("decoder", "Decoder", []),
     ("comparer", "Comparer", []),
     ("discovery", "Discovery", [("disco", "Discover"), ("git-exposed", "Git Exposed")]),
+    ("issues", "Issues", []),
 ]
 
 # Como en Burp, si no entran, las pestañas bajan a otro renglón (en vez de flechitas)
@@ -188,6 +190,8 @@ def pagina():
             Decoder()
         with ui.tab_panel("comparer"):
             partes["comparer"] = Comparer()
+        with ui.tab_panel("issues"):
+            partes["issues"] = Issues(a_repeater, ver_en_historial)
 
     # Recién ahora existen los paneles: se arranca en Proxy > HTTP history
     ir_a("historial")

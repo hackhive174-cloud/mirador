@@ -1,0 +1,257 @@
+# Pestaña Issues: el "bot" pasivo. Mientras navegás por el proxy, un bucle en segundo
+# plano va tomando las peticiones nuevas del historial, las pasa por escaner.py y guarda
+# las POSIBLES vulnerabilidades en la tabla "hallazgos". Acá se ven y se mandan al Repeater.
+#
+# No manda peticiones ni toca el motor: solo LEE lo que ya se guardó. Todo es "posible":
+# sirve para saber dónde mirar; se confirma a mano.
+#
+# El bucle y el estado son UNO solo para todo el programa (como BUSQUEDA en discovery.py):
+# cada página se pone al día con un timer que compara versiones.
+
+import asyncio
+
+from nicegui import background_tasks, ui
+
+from mirador.guardado import db
+from mirador.interfaz import escaner, http_crudo, revisar
+
+CLAVE_ENCENDIDO = "escaner_encendido"  # interruptor on/off, guardado en "ajustes"
+INTERVALO = 2.0   # segundos entre pasadas del bucle
+LOTE = 50         # cuántas peticiones revisa por pasada
+
+COLORES = {"high": "red-7", "medium": "orange-8", "info": "blue-grey-5"}
+ESTADOS = ["nuevo", "revisado", "confirmado", "descartado"]
+
+COLUMNAS = [
+    # Se ordena por gravedad (rango 3/2/1); la celda dibuja el chip de color
+    {"name": "severidad", "label": "Severity", "field": "rango", "sortable": True, "align": "left"},
+    {"name": "nombre", "label": "Issue", "field": "nombre", "sortable": True, "align": "left"},
+    {"name": "clase", "label": "Class", "field": "clase", "sortable": True, "align": "left"},
+    {"name": "metodo", "label": "Method", "field": "metodo", "sortable": True},
+    {"name": "url", "label": "URL", "field": "url", "sortable": True, "align": "left",
+     "classes": "ellipsis", "style": "max-width: 420px"},
+    {"name": "estado", "label": "State", "field": "estado", "sortable": True},
+]
+
+CELDA_SEV = """
+<q-td :props="props">
+    <q-chip dense square text-color="white" :color="props.row.color" :label="props.row.severidad" />
+</q-td>
+"""
+
+
+def _pasada() -> int:
+    """Una pasada del escáner (sincrónica, para correr en un hilo con asyncio.to_thread
+    y no frenar la interfaz). Abre y cierra su propia conexión. Respeta el interruptor
+    on/off. El trabajo en sí lo hace escaner.escanear_pendientes (lógica pura)."""
+    con = db.conectar()
+    try:
+        if db.leer_ajuste(con, CLAVE_ENCENDIDO, "1") != "1":
+            return 0
+        return escaner.escanear_pendientes(con, LOTE)
+    finally:
+        con.close()
+
+
+class Escaneo:
+    """Estado compartido del escáner. Solo lleva un contador de versión: sube cuando
+    hay hallazgos nuevos, así cada página sabe que tiene que redibujar."""
+
+    def __init__(self):
+        self.version = 0
+
+    def cambio(self):
+        self.version += 1
+
+
+ESCANEO = Escaneo()
+_iniciado = False
+
+
+async def _bucle():
+    """Corre para siempre: cada INTERVALO revisa lo que haya nuevo. Un fallo puntual
+    (por ejemplo, la base ocupada por el motor) no corta el bucle: reintenta solo."""
+    while True:
+        try:
+            if await asyncio.to_thread(_pasada):
+                ESCANEO.cambio()
+        except Exception as error:
+            print("escaner: error en el bucle:", error)
+        await asyncio.sleep(INTERVALO)
+
+
+def arrancar_bucle():
+    """Arranca el bucle una sola vez, aunque se abran varias pestañas o páginas."""
+    global _iniciado
+    if not _iniciado:
+        _iniciado = True
+        background_tasks.create(_bucle(), name="escaner")
+
+
+class Issues:
+    def __init__(self, a_repeater, ver_en_historial):
+        """a_repeater(texto): manda la petición del hallazgo al Repeater.
+        ver_en_historial(id): abre la petición en el detalle del Historial."""
+        self.a_repeater = a_repeater
+        self.ver_en_historial = ver_en_historial
+        self.version_vista = -1
+        self.elegido = None            # id del hallazgo elegido
+        self.elegido_peticion = None   # id de su petición
+        self.por_id = {}               # id de hallazgo -> fila completa (con id_peticion, evidencia)
+
+        arrancar_bucle()
+
+        ui.label(
+            "Passive scanner: while you browse through the proxy, mirador reviews the traffic "
+            "and lists possible issues here. Nothing is sent to the target. Possible only: "
+            "verify manually."
+        ).classes("text-sm text-gray-500")
+
+        con = db.conectar()
+        try:
+            encendido = db.leer_ajuste(con, CLAVE_ENCENDIDO, "1") == "1"
+        finally:
+            con.close()
+
+        with ui.row().classes("w-full items-center gap-4"):
+            ui.switch("Scanner on", value=encendido, on_change=self.cambiar_encendido)
+            self.filtro_sev = ui.select(
+                {"": "All severities", "high": "High", "medium": "Medium", "info": "Info"},
+                value="", on_change=self.dibujar_tabla).props("dense").classes("w-44")
+            self.ocultar_descartados = ui.switch("Hide dismissed", value=True,
+                                                 on_change=self.dibujar_tabla)
+            ui.space()
+            self.resumen = ui.label("").classes("text-sm text-gray-600")
+
+        self.tabla = ui.table(
+            columns=COLUMNAS, rows=[], row_key="id",
+            pagination={"rowsPerPage": 25, "sortBy": "severidad", "descending": True},
+        ).classes("w-full cursor-pointer").props("dense flat bordered")
+        self.tabla.add_slot("body-cell-severidad", CELDA_SEV)
+        self.tabla.on("rowClick", lambda e: self.mostrar(e.args[1]["id"]))
+
+        # Detalle del hallazgo elegido (evidencia + acciones)
+        with ui.card().classes("w-full").props("flat bordered"):
+            with ui.row().classes("w-full items-center"):
+                self.titulo = ui.label("Click an issue to see the detail").classes("text-lg")
+                ui.space()
+                self.boton_repeater = ui.button("Send to Repeater",
+                                                on_click=self.a_repeater_click).props("flat")
+                self.boton_historial = ui.button("Show in HTTP history",
+                                                 on_click=self.historial_click).props("flat")
+                self.boton_repeater.disable()
+                self.boton_historial.disable()
+            self.detalle = ui.column().classes("w-full")
+
+        self.sincronizar()
+        ui.timer(0.5, self.sincronizar)
+
+    # ---------- Sincronización con el estado compartido ----------
+
+    def sincronizar(self):
+        if ESCANEO.version == self.version_vista:
+            return
+        self.version_vista = ESCANEO.version
+        self.dibujar_tabla()
+
+    def dibujar_tabla(self, *_):
+        con = db.conectar()
+        try:
+            filas = db.hallazgos(con, severidad=self.filtro_sev.value or None)
+            conteo = db.contar_hallazgos(con)
+        finally:
+            con.close()
+        self.por_id = {}
+        rows = []
+        for f in filas:
+            if self.ocultar_descartados.value and f["estado"] == "descartado":
+                continue
+            self.por_id[f["id"]] = f
+            rows.append({
+                "id": f["id"],
+                "severidad": f["severidad"].upper(),
+                "rango": revisar.ORDEN.get(f["severidad"], 0),
+                "color": COLORES.get(f["severidad"], ""),
+                "nombre": f["nombre"],
+                "clase": f["clase"],
+                "metodo": f["metodo"],
+                "url": f["url"],
+                "estado": f["estado"],
+            })
+        self.tabla.rows = rows
+        self.tabla.update()
+        self.resumen.text = (f"{conteo['total']} issues · {conteo['high']} high · "
+                             f"{conteo['medium']} medium · {conteo['info']} info")
+
+    # ---------- Detalle y acciones ----------
+
+    def mostrar(self, id_hallazgo):
+        f = self.por_id.get(id_hallazgo)
+        self.detalle.clear()
+        if not f:
+            return
+        self.elegido = id_hallazgo
+        self.elegido_peticion = f["id_peticion"]
+        self.boton_repeater.enable()
+        self.boton_historial.enable()
+        self.titulo.text = f"{f['severidad'].upper()} · {f['nombre']}"
+        with self.detalle:
+            # ui.label escapa el texto: la url y la evidencia vienen del sitio
+            ui.label(f"{f['metodo']} {f['url']}").classes("text-sm font-mono break-all")
+            if f["evidencia"]:
+                ui.label("Evidence").classes("text-xs text-gray-500 mt-2")
+                ui.label(f["evidencia"]).classes("text-xs font-mono text-gray-700 break-all")
+            with ui.row().classes("items-center gap-2 mt-2"):
+                ui.label("State:").classes("text-sm")
+                ui.select(ESTADOS, value=f["estado"],
+                          on_change=lambda e, h=id_hallazgo: self.cambiar_estado(h, e.value)
+                          ).props("dense").classes("w-40")
+                ui.button("Delete", on_click=lambda h=id_hallazgo: self.borrar(h)
+                          ).props("flat color=negative")
+
+    def a_repeater_click(self):
+        if self.elegido_peticion is None:
+            return
+        con = db.conectar()
+        try:
+            fila = db.obtener(con, self.elegido_peticion)
+        finally:
+            con.close()
+        if fila is None:
+            ui.notify("That request is no longer in the database", type="warning")
+            return
+        self.a_repeater(http_crudo.texto_peticion(fila, recortar=False))
+
+    def historial_click(self):
+        if self.elegido_peticion is not None:
+            self.ver_en_historial(self.elegido_peticion)
+
+    def cambiar_estado(self, id_hallazgo, estado):
+        con = db.conectar()
+        try:
+            db.cambiar_estado_hallazgo(con, id_hallazgo, estado)
+        finally:
+            con.close()
+        ESCANEO.cambio()  # que todas las páginas se actualicen
+        self.sincronizar()
+
+    def borrar(self, id_hallazgo):
+        con = db.conectar()
+        try:
+            db.borrar_hallazgo(con, id_hallazgo)
+        finally:
+            con.close()
+        self.detalle.clear()
+        self.elegido = self.elegido_peticion = None
+        self.boton_repeater.disable()
+        self.boton_historial.disable()
+        self.titulo.text = "Click an issue to see the detail"
+        ESCANEO.cambio()
+        self.sincronizar()
+
+    def cambiar_encendido(self, evento):
+        con = db.conectar()
+        try:
+            db.guardar_ajuste(con, CLAVE_ENCENDIDO, "1" if evento.value else "0")
+        finally:
+            con.close()

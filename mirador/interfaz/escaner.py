@@ -12,6 +12,9 @@
 #   nombre    -> qué se encontró (texto corto, en inglés estilo Burp)
 #   evidencia -> el fragmento/param que lo disparó (una línea)
 
+from urllib.parse import urlsplit
+
+from mirador.guardado import db
 from mirador.interfaz import revisar
 
 
@@ -61,3 +64,31 @@ def analizar_peticion(pet) -> list:
                 hallazgos.append(h)
     hallazgos.sort(key=lambda h: -revisar.ORDEN.get(h["severidad"], 0))
     return hallazgos
+
+
+def host_de(url) -> str:
+    """El host de una URL en minúsculas (para el dedup por host), o "" si no se puede."""
+    return (urlsplit(url).hostname or "").lower()
+
+
+def escanear_pendientes(con, lote=50) -> int:
+    """Toma hasta 'lote' peticiones que todavía no se revisaron, las analiza, guarda
+    los hallazgos nuevos y las marca como escaneadas. Devuelve cuántos hallazgos nuevos
+    guardó. Es el "trabajo grueso" del bot, sin pantalla: una pasada del escáner.
+
+    Anti-ruido: un mismo tipo de hallazgo se guarda una sola vez por host (así un
+    secreto que aparece en 50 páginas del mismo sitio no genera 50 avisos iguales)."""
+    pendientes = db.peticiones_sin_escanear(con, lote)
+    if not pendientes:
+        return 0
+    nuevos = 0
+    for pet in pendientes:
+        host = host_de(pet["url"])
+        for h in analizar_peticion(pet):
+            if host and db.hay_hallazgo(con, h["nombre"], host):
+                continue
+            if db.guardar_hallazgo(con, pet["id"], h["clase"], h["severidad"],
+                                   h["nombre"], h["evidencia"]):
+                nuevos += 1
+    db.marcar_escaneada(con, [p["id"] for p in pendientes])
+    return nuevos
