@@ -101,11 +101,13 @@ class TestTablaHallazgos(unittest.TestCase):
         c = db.contar_hallazgos(self.con)
         self.assertEqual(c, {"total": 3, "high": 1, "medium": 1, "info": 1})
 
-    def test_hay_hallazgo_por_host(self):
-        db.guardar_hallazgo(self.con, self.idp, "disclosure", "info", "JWT", "eyJ...")
-        self.assertTrue(db.hay_hallazgo(self.con, "JWT", "sitio.com"))
-        self.assertFalse(db.hay_hallazgo(self.con, "JWT", "otro.com"))
-        self.assertFalse(db.hay_hallazgo(self.con, "AWS access key", "sitio.com"))
+    def test_hay_hallazgo_firma(self):
+        db.guardar_hallazgo(self.con, self.idp, "disclosure", "info", "JWT", "eyJ...", firma="sitio.com")
+        self.assertTrue(db.hay_hallazgo_firma(self.con, "JWT", "sitio.com"))
+        self.assertFalse(db.hay_hallazgo_firma(self.con, "JWT", "otro.com"))
+        self.assertFalse(db.hay_hallazgo_firma(self.con, "AWS access key", "sitio.com"))
+        # firma vacía nunca dedup (para no pisar hallazgos sin firma)
+        self.assertFalse(db.hay_hallazgo_firma(self.con, "JWT", ""))
 
 
 class TestPeticionesSinEscanear(unittest.TestCase):
@@ -174,6 +176,62 @@ class TestEscanearPendientes(unittest.TestCase):
 
     def test_sin_pendientes_no_hace_nada(self):
         self.assertEqual(escaner.escanear_pendientes(self.con), 0)
+
+    def test_idor_dedup_por_endpoint_no_por_id(self):
+        # Mismo endpoint, distinto id -> un solo hallazgo
+        self._peticion("https://sitio.com/users/1001", b"ok")
+        self._peticion("https://sitio.com/users/1002", b"ok")
+        escaner.escanear_pendientes(self.con)
+        idor = [h for h in db.hallazgos(self.con) if h["clase"] == "idor-candidate"]
+        self.assertEqual(len(idor), 1)
+        # Otro endpoint -> otro hallazgo
+        self._peticion("https://sitio.com/orders/7", b"ok")
+        escaner.escanear_pendientes(self.con)
+        idor = [h for h in db.hallazgos(self.con) if h["clase"] == "idor-candidate"]
+        self.assertEqual(len(idor), 2)
+
+
+def _pet(url, **extra):
+    base = {"metodo": "GET", "url": url, "req_headers": "[]", "req_body": None,
+            "status": 200, "resp_headers": "[]", "resp_body": b"ok"}
+    base.update(extra)
+    return base
+
+
+class TestDetectorIdor(unittest.TestCase):
+    def nombres(self, pet):
+        return [h["clase"] for h in escaner.analizar_peticion(pet)]
+
+    def test_segmento_numerico_de_la_ruta(self):
+        self.assertIn("idor-candidate", self.nombres(_pet("https://s.com/users/1001")))
+
+    def test_archivo_numerado(self):
+        self.assertIn("idor-candidate", self.nombres(_pet("https://s.com/download-transcript/2.txt")))
+
+    def test_uuid_en_la_ruta(self):
+        url = "https://s.com/doc/3fa85f64-5717-4562-b3fc-2c963f66afa6"
+        self.assertIn("idor-candidate", self.nombres(_pet(url)))
+
+    def test_param_de_referencia_con_id(self):
+        self.assertIn("idor-candidate", self.nombres(_pet("https://s.com/account?id=1001")))
+
+    def test_param_en_body_de_formulario(self):
+        pet = _pet("https://s.com/profile", metodo="POST",
+                   req_headers='[["Content-Type", "application/x-www-form-urlencoded"]]',
+                   req_body=b"user_id=42&nombre=ana")
+        self.assertIn("idor-candidate", self.nombres(pet))
+
+    def test_paginacion_no_es_idor(self):
+        # page/limit son numéricos pero no apuntan a un objeto: no deben saltar
+        self.assertNotIn("idor-candidate", self.nombres(_pet("https://s.com/list?page=2&limit=20")))
+
+    def test_ruta_sin_id_no_salta(self):
+        self.assertNotIn("idor-candidate", self.nombres(_pet("https://s.com/api/users")))
+
+    def test_evidencia_muestra_el_id(self):
+        h = [x for x in escaner.analizar_peticion(_pet("https://s.com/users/1001"))
+             if x["clase"] == "idor-candidate"][0]
+        self.assertIn("1001", h["evidencia"])
 
 
 if __name__ == "__main__":

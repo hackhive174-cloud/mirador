@@ -6,17 +6,22 @@
 # Acá está solo la lógica (sin pantalla), para poder testearla. La pestaña Issues
 # y el bucle que recorre el historial van en panel_issues.py.
 #
-# Un hallazgo es: {"clase", "severidad", "nombre", "evidencia"}.
+# Un hallazgo es: {"clase", "severidad", "nombre", "evidencia", "firma"}.
 #   clase     -> familia de la señal (disclosure, idor-candidate, ...)
 #   severidad -> high / medium / info (mismo orden que revisar.py)
 #   nombre    -> qué se encontró (texto corto, en inglés estilo Burp)
 #   evidencia -> el fragmento/param que lo disparó (una línea)
+#   firma     -> clave de dedup: dos peticiones con la misma firma y nombre son
+#                "el mismo" hallazgo (ej: el mismo endpoint, aunque cambie el id)
 
-from urllib.parse import urlsplit
+import json
+import re
+from urllib.parse import parse_qsl, urlsplit
 
 from mirador.guardado import db
 from mirador.interfaz import revisar
 
+# ---------- Helpers para leer la petición ----------
 
 def _campo(pet, nombre, por_defecto=None):
     """Lee un campo de la petición, venga como fila de SQLite o como dict."""
@@ -27,10 +32,87 @@ def _campo(pet, nombre, por_defecto=None):
     return por_defecto if valor is None else valor
 
 
+def host_de(url) -> str:
+    """El host de una URL en minúsculas (para la firma de dedup), o "" si no se puede."""
+    return (urlsplit(url).hostname or "").lower()
+
+
+def _headers(pet) -> list:
+    """Los headers de la request como lista de pares [nombre, valor]."""
+    crudo = _campo(pet, "req_headers", "[]")
+    if isinstance(crudo, (bytes, bytearray)):
+        crudo = crudo.decode("utf-8", "replace")
+    if isinstance(crudo, str):
+        try:
+            crudo = json.loads(crudo or "[]")
+        except ValueError:
+            return []
+    return crudo or []
+
+
+def _header(headers, nombre) -> str:
+    """El valor de un header (sin importar mayúsculas), o "" si no está."""
+    nombre = nombre.lower()
+    for par in headers:
+        if len(par) == 2 and (par[0] or "").lower() == nombre:
+            return par[1] or ""
+    return ""
+
+
+def _params_query(url) -> list:
+    """Pares (nombre, valor) de la query string."""
+    return parse_qsl(urlsplit(url).query, keep_blank_values=True)
+
+
+def _params_body(pet, headers) -> list:
+    """Pares (nombre, valor) del body, solo si es un formulario urlencoded."""
+    if "urlencoded" not in _header(headers, "content-type").lower():
+        return []
+    body = _campo(pet, "req_body")
+    if not body:
+        return []
+    if isinstance(body, (bytes, bytearray)):
+        body = body.decode("utf-8", "replace")
+    return parse_qsl(body, keep_blank_values=True)
+
+
+# ---------- Reconocer "ids" (referencias a objetos) ----------
+
+RE_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+RE_NUM = re.compile(r"^\d+$")
+RE_NUM_EXT = re.compile(r"^\d+\.[A-Za-z0-9]{1,6}$")  # ej: 2.txt, 10.pdf
+
+# Nombres de parámetro que apuntan a un objeto (lo que se intercambia en un IDOR)
+NOMBRES_ID = {
+    "id", "ids", "uid", "user", "user_id", "userid", "account", "account_id", "acct",
+    "acct_id", "order", "order_id", "orderid", "invoice", "invoice_id", "doc", "docid",
+    "doc_id", "document", "document_id", "file", "fileid", "file_id", "filename", "pid",
+    "profile", "profile_id", "customer", "customer_id", "client", "client_id", "number",
+    "num", "no", "record", "record_id", "row", "item", "item_id", "itemid", "object",
+    "obj", "uuid", "guid", "ref", "key", "message_id", "msg_id",
+}
+
+
+def _es_id_valor(valor) -> bool:
+    """El valor parece una referencia a un objeto: número, UUID o 'número.ext'."""
+    return bool(RE_NUM.match(valor) or RE_UUID.match(valor) or RE_NUM_EXT.match(valor))
+
+
+def plantilla_ruta(url) -> str:
+    """La ruta con los segmentos tipo id reemplazados por {id}, para que /users/1001 y
+    /users/1002 queden como la misma firma (/users/{id})."""
+    ruta = urlsplit(url).path or "/"
+    segs = ["{id}" if _es_id_valor(s) else s for s in ruta.split("/")]
+    return "/".join(segs) or "/"
+
+
+# ---------- Detectores ----------
+
 def _disclosure(pet) -> list:
     """Filtraciones en el body de la respuesta. Reusa el clasificador de revisar.py
     (secretos, .git/.env, stack traces, tokens, debug pages, firmas binarias)."""
     url = _campo(pet, "url", "")
+    host = host_de(url)
     resp_body = _campo(pet, "resp_body")
     return [
         {
@@ -38,15 +120,42 @@ def _disclosure(pet) -> list:
             "severidad": r["severidad"],
             "nombre": r["nombre"],
             "evidencia": r["evidencia"],
+            "firma": host,  # el mismo secreto en un host = un solo aviso
         }
         for r in revisar.analizar(url, resp_body)
     ]
 
 
-# Los detectores que miran la respuesta y/o la request. Se suman de a uno
-# (v1b agrega idor-candidate, reflected-input, csrf-candidate, etc.).
+def _idor(pet) -> list:
+    """Candidato a IDOR: la petición apunta a un objeto por un id que el usuario controla
+    (un segmento numérico de la ruta, o un parámetro de referencia con valor tipo id).
+    Es solo una pista: para confirmarlo hay que cambiar el id con otra sesión (ver notas)."""
+    url = _campo(pet, "url", "")
+    headers = _headers(pet)
+    hits = []
+    # Segmentos de la ruta que parecen un id (ej: /users/1001, /download-transcript/2.txt)
+    for seg in (urlsplit(url).path or "").split("/"):
+        if _es_id_valor(seg):
+            hits.append(f"/{seg}")
+    # Parámetros (query y body de formulario) con nombre de referencia y valor tipo id
+    for nombre, valor in _params_query(url) + _params_body(pet, headers):
+        if nombre.lower() in NOMBRES_ID and _es_id_valor(valor):
+            hits.append(f"{nombre}={valor}")
+    if not hits:
+        return []
+    return [{
+        "clase": "idor-candidate",
+        "severidad": "info",
+        "nombre": "IDOR candidate (object id in request)",
+        "evidencia": "; ".join(hits[:3]),
+        "firma": f"{host_de(url)} {plantilla_ruta(url)}",  # uno por endpoint, no por id
+    }]
+
+
+# Los detectores que miran la respuesta y/o la request. Se suman de a uno.
 DETECTORES = [
     _disclosure,
+    _idor,
 ]
 
 
@@ -66,29 +175,25 @@ def analizar_peticion(pet) -> list:
     return hallazgos
 
 
-def host_de(url) -> str:
-    """El host de una URL en minúsculas (para el dedup por host), o "" si no se puede."""
-    return (urlsplit(url).hostname or "").lower()
-
+# ---------- Una pasada del bot (lógica, sin pantalla) ----------
 
 def escanear_pendientes(con, lote=50) -> int:
     """Toma hasta 'lote' peticiones que todavía no se revisaron, las analiza, guarda
     los hallazgos nuevos y las marca como escaneadas. Devuelve cuántos hallazgos nuevos
     guardó. Es el "trabajo grueso" del bot, sin pantalla: una pasada del escáner.
 
-    Anti-ruido: un mismo tipo de hallazgo se guarda una sola vez por host (así un
-    secreto que aparece en 50 páginas del mismo sitio no genera 50 avisos iguales)."""
+    Anti-ruido: cada hallazgo trae una 'firma' y se guarda una sola vez por firma
+    (así un secreto repetido, o el mismo endpoint con otro id, no genera avisos iguales)."""
     pendientes = db.peticiones_sin_escanear(con, lote)
     if not pendientes:
         return 0
     nuevos = 0
     for pet in pendientes:
-        host = host_de(pet["url"])
         for h in analizar_peticion(pet):
-            if host and db.hay_hallazgo(con, h["nombre"], host):
+            if db.hay_hallazgo_firma(con, h["nombre"], h.get("firma", "")):
                 continue
             if db.guardar_hallazgo(con, pet["id"], h["clase"], h["severidad"],
-                                   h["nombre"], h["evidencia"]):
+                                   h["nombre"], h["evidencia"], h.get("firma", "")):
                 nuevos += 1
     db.marcar_escaneada(con, [p["id"] for p in pendientes])
     return nuevos

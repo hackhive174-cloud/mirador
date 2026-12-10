@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS ajustes (
 # clase: disclosure, idor-candidate, csrf-candidate, reflected-input, etc.
 # severidad: high, medium o info (mismo orden que revisar.py).
 # estado: lo pone el usuario a medida que revisa (nuevo -> confirmado/descartado).
+# firma: clave de dedup (host + plantilla de ruta...). Dos peticiones distintas con la
+#   misma firma y nombre = el mismo hallazgo (así /users/1001 y /users/1002 no generan dos).
 # UNIQUE(id_peticion, nombre): si una petición se escanea dos veces, el mismo
 # hallazgo no se duplica (se inserta con INSERT OR IGNORE).
 ESQUEMA_HALLAZGOS = """
@@ -78,6 +80,7 @@ CREATE TABLE IF NOT EXISTS hallazgos (
     severidad    TEXT NOT NULL,
     nombre       TEXT NOT NULL,
     evidencia    TEXT NOT NULL DEFAULT '',
+    firma        TEXT NOT NULL DEFAULT '',
     estado       TEXT NOT NULL DEFAULT 'nuevo',
     fecha        TEXT NOT NULL,
     UNIQUE(id_peticion, nombre)
@@ -122,6 +125,8 @@ def conectar(ruta=RUTA_DB) -> sqlite3.Connection:
     _agregar_columna(con, "tags", "TEXT NOT NULL DEFAULT ''")
     # 1 si el escáner pasivo (Issues) ya revisó esta petición. Así no la re-analiza.
     _agregar_columna(con, "escaneada", "INTEGER NOT NULL DEFAULT 0")
+    # firma de dedup de los hallazgos (bases que ya tenían la tabla sin esta columna)
+    _agregar_columna(con, "firma", "TEXT NOT NULL DEFAULT ''", tabla="hallazgos")
     # Match & Replace como Burp: orden (botones Up/Down) y comentario por regla.
     # Las reglas viejas tienen orden 0: se ordenan por id, como antes.
     _agregar_columna(con, "orden", "INTEGER NOT NULL DEFAULT 0", tabla="reglas")
@@ -461,19 +466,20 @@ def marcar_escaneada(con, ids) -> None:
     con.commit()
 
 
-def guardar_hallazgo(con, id_peticion, clase, severidad, nombre, evidencia="") -> int:
+def guardar_hallazgo(con, id_peticion, clase, severidad, nombre, evidencia="", firma="") -> int:
     """Guarda un hallazgo colgado de una petición. Si ya existe el mismo
     (misma petición y mismo nombre), no lo duplica. Devuelve el id nuevo, o 0
-    si ya estaba."""
+    si ya estaba. firma: clave de dedup entre peticiones (ver hay_hallazgo_firma)."""
     cursor = con.execute(
-        "INSERT OR IGNORE INTO hallazgos (id_peticion, clase, severidad, nombre, evidencia, fecha)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO hallazgos (id_peticion, clase, severidad, nombre, evidencia, firma, fecha)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             id_peticion,
             clase,
             severidad,
             nombre,
             evidencia,
+            firma,
             datetime.now().isoformat(timespec="seconds"),
         ),
     )
@@ -481,15 +487,15 @@ def guardar_hallazgo(con, id_peticion, clase, severidad, nombre, evidencia="") -
     return cursor.lastrowid if cursor.rowcount else 0
 
 
-def hay_hallazgo(con, nombre, host) -> bool:
-    """True si ya hay un hallazgo con ese nombre en alguna petición de ese host.
-    Lo usa el escáner para no repetir la misma señal una y otra vez (anti-ruido).
-    host se compara contra la url de la petición con LIKE."""
-    patron = f"%//{host}/%"
+def hay_hallazgo_firma(con, nombre, firma) -> bool:
+    """True si ya hay un hallazgo con ese nombre y esa firma. Lo usa el escáner para
+    no repetir la misma señal (anti-ruido): la firma agrupa lo que es "lo mismo"
+    (ej: el mismo endpoint, aunque cambie el id). Con firma vacía nunca dedup."""
+    if not firma:
+        return False
     fila = con.execute(
-        "SELECT 1 FROM hallazgos h JOIN peticiones p ON p.id = h.id_peticion"
-        " WHERE h.nombre = ? AND p.url LIKE ? LIMIT 1",
-        (nombre, patron),
+        "SELECT 1 FROM hallazgos WHERE nombre = ? AND firma = ? LIMIT 1",
+        (nombre, firma),
     ).fetchone()
     return fila is not None
 
@@ -507,7 +513,7 @@ def hallazgos(con, estado=None, severidad=None) -> list:
     donde = "WHERE " + " AND ".join(condiciones) if condiciones else ""
     return con.execute(
         "SELECT h.id, h.id_peticion, h.clase, h.severidad, h.nombre, h.evidencia,"
-        " h.estado, h.fecha, p.metodo, p.url, p.origen"
+        " h.firma, h.estado, h.fecha, p.metodo, p.url, p.origen"
         " FROM hallazgos h JOIN peticiones p ON p.id = h.id_peticion"
         f" {donde} ORDER BY h.id DESC",
         valores,
