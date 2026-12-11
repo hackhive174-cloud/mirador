@@ -23,11 +23,12 @@ COLUMNAS = [
     {"name": "milis", "label": "ms", "field": "milis", "sortable": True},
     {"name": "tipo", "label": "Type", "field": "tipo", "sortable": True},
     {"name": "profundidad", "label": "Depth", "field": "profundidad", "sortable": True},
-    # Se ordena por gravedad (rango 3/2/1/0); la celda dibuja el chip de color
+    # Se ordena por gravedad (rango 4/3/2/1/0); la celda dibuja el chip de color
     {"name": "findings", "label": "Possible disclosure", "field": "rango", "sortable": True, "align": "left"},
 ]
 
-COLORES = {"high": "red-7", "medium": "orange-8", "info": "blue-grey-5"}
+COLORES = {"high": "red-7", "medium": "orange-8", "low": "amber-9", "info": "blue-grey-5"}
+COLOR_PUBLICO = "grey-5"  # claves públicas por diseño (reCAPTCHA, Stripe pk_...): no es bug
 
 CELDA_FINDINGS = """
 <q-td :props="props">
@@ -38,18 +39,33 @@ CELDA_FINDINGS = """
 
 
 def fila_tabla(n, id_peticion, hallazgo):
-    """Arma la fila de la tabla de un hallazgo, con el resumen de su revisión."""
+    """Arma la fila de la tabla de un hallazgo, con el resumen de su revisión.
+    El resumen muestra el subtipo real (ej: "HIGH · AWS Access Key ID"). "solo_publico"
+    marca las filas cuyo único hallazgo es ruido público por diseño (se ocultan por defecto).
+    Son candidatos clasificados, no bugs confirmados."""
     revision = hallazgo.get("revision") or []
     peor = revisar.peor(revision)
+    solo_publico = bool(revision) and all(r.get("publico") for r in revision)
     resumen = ""
     if revision:
+        # revision viene ordenada: lo más grave (y no público) primero
         resumen = f"{peor.upper()} · {revision[0]['nombre']}"
         if len(revision) > 1:
             resumen += f" +{len(revision) - 1}"
     datos = {k: v for k, v in hallazgo.items() if k != "revision"}
     datos["tipo"] = {"archivo": "file"}.get(datos.get("tipo"), datos.get("tipo"))
+    color = COLOR_PUBLICO if solo_publico else COLORES.get(peor, "")
     return {"n": n, "id": id_peticion, **datos, "rango": revisar.ORDEN.get(peor, 0),
-            "findings": resumen, "color": COLORES.get(peor, "")}
+            "findings": resumen, "color": color, "solo_publico": solo_publico}
+
+
+def filtrar_filas(filas, solo_revision, incluir_publicos):
+    """Las filas que se ven en la tabla. Con "Only possible disclosures": solo las que
+    tienen algo, sin el ruido público salvo que se pida; de la más grave a la menos grave."""
+    if not solo_revision:
+        return list(filas)
+    elegidas = [f for f in filas if f["rango"] and (incluir_publicos or not f.get("solo_publico"))]
+    return sorted(elegidas, key=lambda f: (-f["rango"], f["n"]))
 
 INCLUIDA = "incluida"
 OTRA = "otra"
@@ -95,11 +111,13 @@ async def correr_busqueda(base, palabras, metodo, headers, codigos, max_profundi
     def al_hallazgo(hallazgo, r):
         id_peticion = http_crudo.guardar_resultado(metodo, hallazgo["url"], headers, r["status"],
                                                    r["headers"], r["content"], "discovery")
-        if hallazgo["revision"]:
+        # Lo público por diseño (reCAPTCHA, pk_...) no se taggea: es ruido
+        peor_real = revisar.peor(hallazgo["revision"], incluir_publicos=False)
+        if peor_real:
             # Tag para encontrarlas también en el HTTP history (buscar "disclosure")
             con = db.conectar()
             try:
-                db.guardar_nota_tags(con, id_peticion, "", f"disclosure:{revisar.peor(hallazgo['revision'])}")
+                db.guardar_nota_tags(con, id_peticion, "", f"disclosure:{peor_real}")
             finally:
                 con.close()
         b.filas.append(fila_tabla(len(b.filas) + 1, id_peticion, hallazgo))
@@ -125,7 +143,7 @@ async def correr_busqueda(base, palabras, metodo, headers, codigos, max_profundi
         fin = "stopped" if b.detener else "finished"
         if estado:
             errores = f", {estado['errores']} errors" if estado["errores"] else ""
-            detalles = [f"{sum(1 for f in b.filas if f['rango'])} possible disclosures"]
+            detalles = [f"{sum(1 for f in b.filas if f['rango'] and not f['solo_publico'])} possible disclosures"]
             if estado["comodines"]:
                 detalles.append(f"{estado['comodines']} filtered as catch-all")
             b.progreso = (f"{fin}: {estado['hallazgos']} hits ({', '.join(detalles)}) in "
@@ -184,8 +202,13 @@ class Discovery:
 
         with ui.row().classes("w-full items-center"):
             self.solo_revision = ui.switch("Only possible disclosures", on_change=self.dibujar_tabla)
+            # Apagado por defecto: las claves públicas por diseño no son bug
+            self.incluir_publicos = ui.checkbox("Include public/noise keys", value=False,
+                                                on_change=self.dibujar_tabla)
+            self.incluir_publicos.bind_visibility_from(self.solo_revision, "value")
             ui.label("Content signatures (.git, .env, keys, SQL dumps, debug pages...). "
-                     "Possible only: verify manually.").classes("text-xs text-gray-500")
+                     "Classified candidates, not confirmed bugs: verify manually, even HIGH."
+                     ).classes("text-xs text-gray-500")
         self.tabla = ui.table(
             columns=COLUMNAS, rows=[], row_key="n",
             pagination={"rowsPerPage": 25, "sortBy": "n"},
@@ -358,20 +381,25 @@ class Discovery:
         with ui.card().classes("w-full bg-red-50").props("flat bordered"):
             ui.label("Possible information disclosure: verify manually").classes("font-bold text-red-800")
             for r in revision:
+                publico = r.get("publico")
                 with ui.row().classes("w-full items-start no-wrap gap-2"):
-                    ui.chip(r["severidad"].upper(), color=COLORES[r["severidad"]],
+                    ui.chip(r["severidad"].upper(),
+                            color=COLOR_PUBLICO if publico else COLORES[r["severidad"]],
                             text_color="white").props("dense square")
                     with ui.column().classes("gap-0 min-w-0"):
-                        ui.label(r["nombre"]).classes("text-sm font-medium")
+                        nombre = r["nombre"] + (" (public by design)" if publico else "")
+                        ui.label(nombre).classes("text-sm font-medium" + (" text-gray-500" if publico else ""))
+                        if r.get("nota"):
+                            ui.label(r["nota"]).classes("text-xs text-gray-600 italic")
                         # ui.label escapa el texto: la evidencia viene del sitio
                         ui.label(r["evidencia"]).classes("text-xs font-mono text-gray-700 break-all")
 
     def dibujar_tabla(self, *_):
-        filas = BUSQUEDA.filas  # todos los hallazgos; se muestran todos o solo los revisados
-        if self.solo_revision.value:
-            self.tabla.rows = [f for f in filas if f["rango"]]
-        else:
-            self.tabla.rows = list(filas)
+        solo = self.solo_revision.value
+        self.tabla.rows = filtrar_filas(BUSQUEDA.filas, solo, self.incluir_publicos.value)
+        # Con el filtro: ordenada por severidad (HIGH arriba); sin él, por orden de llegada
+        orden = {"sortBy": "findings", "descending": True} if solo else {"sortBy": "n", "descending": False}
+        self.tabla.pagination = {**(self.tabla.pagination or {}), **orden}
         self.tabla.update()
 
     def limpiar_vista(self):

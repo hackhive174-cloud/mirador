@@ -33,7 +33,7 @@ class TestAnalizarPeticion(unittest.TestCase):
         self.assertEqual(len(h), 1)
         self.assertEqual(h[0]["clase"], "disclosure")
         self.assertEqual(h[0]["severidad"], "high")
-        self.assertEqual(h[0]["nombre"], "AWS access key")
+        self.assertEqual(h[0]["nombre"], "AWS Access Key ID")
 
     def test_respuesta_limpia_no_da_nada(self):
         self.assertEqual(escaner.analizar_peticion(pet(resp_body=b"<html>ok</html>")), [])
@@ -100,7 +100,7 @@ class TestTablaHallazgos(unittest.TestCase):
         db.guardar_hallazgo(self.con, self.idp, "x", "medium", "phpinfo() page")
         db.guardar_hallazgo(self.con, self.idp, "y", "info", "JWT")
         c = db.contar_hallazgos(self.con)
-        self.assertEqual(c, {"total": 3, "high": 1, "medium": 1, "info": 1})
+        self.assertEqual(c, {"total": 3, "high": 1, "medium": 1, "low": 0, "info": 1})
 
     def test_hay_hallazgo_firma(self):
         db.guardar_hallazgo(self.con, self.idp, "disclosure", "info", "JWT", "eyJ...", firma="sitio.com")
@@ -156,7 +156,7 @@ class TestEscanearPendientes(unittest.TestCase):
         idp = self._peticion("https://sitio.com/x", b"aws='AKIAIOSFODNN7EXAMPLE'")
         nuevos = escaner.escanear_pendientes(self.con)
         self.assertEqual(nuevos, 1)
-        self.assertEqual(db.hallazgos(self.con)[0]["nombre"], "AWS access key")
+        self.assertEqual(db.hallazgos(self.con)[0]["nombre"], "AWS Access Key ID")
         # ya quedó marcada: una segunda pasada no vuelve a escanearla
         self.assertEqual(escaner.escanear_pendientes(self.con), 0)
         self.assertEqual(db.peticiones_sin_escanear(self.con), [])

@@ -1425,6 +1425,93 @@ reusa `http_crudo.enviar`.
   privilege/mass-assignment NO se prueban solos (cambian datos): solo se arman y se abren en
   el Repeater.
 
+## Discovery — secretos clasificados por subtipo
+
+Antes: cualquier `AIza...` salía **MEDIUM · Google API key**, aunque fuera la clave pública
+de reCAPTCHA o de Maps. Ahora `mirador/interfaz/secretos.py` clasifica cada clave por
+subtipo con una severidad realista:
+
+- **INFO (gris, "public by design")**: reCAPTCHA, Turnstile, hCaptcha (clave de test),
+  Stripe `pk_`, Google OAuth client ID, config de Firebase. **No es bug.** Ocultas por defecto.
+- **LOW**: Google API key (verificar si está restringida), Mapbox `pk.eyJ...`.
+- **HIGH**: AWS, Stripe `sk_live_`/`rk_live_`, GitHub, Slack, Google `GOCSPX-`, SendGrid,
+  Twilio `SK...`, clave privada PEM, connection string con password.
+
+Son **candidatos**, no bugs: un HIGH igual se verifica a mano. El motor no se tocó.
+
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_secretos tests.test_revisar tests.test_escaner -v
+```
+- [ ] Todos en verde.
+
+**Preparar un sitio falso con una página por categoría** (todo inventado; las claves se arman
+por partes para que ningún escáner de secretos las tome por reales):
+
+```powershell
+$d = "$env:TEMP\mirador-secretos"; New-Item -ItemType Directory -Force $d | Out-Null
+$G = 'AIza' + ('S' * 35)
+# A) INFO: todo público por diseño
+@"
+<div class="g-recaptcha" data-sitekey="6L$('c' * 38)"></div>
+<div class="cf-turnstile" data-sitekey="0x4AAAAAABc12"></div>
+<div class="h-captcha" data-sitekey="10000000-ffff-ffff-ffff-000000000001"></div>
+<script>Stripe('pk_$('live_')$('a1' * 12)');
+const cid = "1234567890-abc123def.apps.googleusercontent.com";
+firebase.initializeApp({apiKey: "$G", authDomain: "x.firebaseapp.com", projectId: "x"});</script>
+"@ | Set-Content -Encoding utf8 "$d\info.html"
+# B) LOW
+@"
+<script src="https://maps.googleapis.com/maps/api/js?key=$('AIza' + ('T' * 35))"></script>
+<script>mapboxgl.accessToken = 'pk.$('eyJ1Ijoi')abc.def';</script>
+"@ | Set-Content -Encoding utf8 "$d\low.html"
+# C) HIGH
+@"
+aws_access_key_id = AKIA$('IOSFODNN7EXAMPLE')
+stripe = sk_$('live_')$('4' * 24)
+github = ghp_$('a' * 36)
+slack = xox$('b-1234567890-abcdef')
+oauth = GOCSPX-$('x' * 24)
+sendgrid = SG.$('a' * 22).$('b' * 43)
+twilio = SK$('0123456789abcdef' * 2)
+DATABASE_URL = postgres://admin:hunter2@db.local:5432/app
+-----BEGIN OPENSSH PRIVATE KEY-----
+"@ | Set-Content -Encoding utf8 "$d\high.txt"
+# Mezcla: la misma Google key repetida 3 veces + una reCAPTCHA + una AWS
+@"
+k1=$G k2=$G k3=$G
+<div data-sitekey="6L$('d' * 38)"></div>
+AKIA$('IOSFODNN7EXAMPLE')
+"@ | Set-Content -Encoding utf8 "$d\mixto.html"
+.\.venv-interfaz\Scripts\python.exe -m http.server 8000 --bind 127.0.0.1 --directory $d
+```
+
+En **Discovery**: Target `http://127.0.0.1:8000/`, wordlist **Custom** con estas 5 líneas:
+`info.html`, `low.html`, `high.txt`, `mixto.html`, `noexiste`. Start.
+
+- [ ] **INFO** — fila `info.html`: chip **gris** `INFO · Firebase config +5` (la apiKey de
+      Firebase NO sale como "Google API key"). Click: 6 líneas grises con "(public by design)"
+      y su nota en cursiva. En el HTTP history esa petición **no** tiene tag `disclosure:`.
+- [ ] **LOW** — fila `low.html`: chip ámbar `LOW · Google API key (verify restriction) +1`.
+      Click: la nota dice "Only a bug if UNRESTRICTED...". Tag `disclosure:low`.
+- [ ] **HIGH** — fila `high.txt`: chip rojo `HIGH · ...` con `+8`. Click: 9 líneas HIGH
+      (AWS, Stripe, GitHub, Slack, GOCSPX, SendGrid, Twilio, Private key, Connection string).
+- [ ] **Mezcla / dedup** — fila `mixto.html`: `HIGH · AWS Access Key ID +2`. Click: la Google
+      key aparece **una sola vez** (sin "+N more distinct", porque es el mismo valor 3 veces).
+- [ ] Prender **Only possible disclosures**: aparece el checkbox **Include public/noise keys**
+      (apagado). Se ven `high.txt` y `mixto.html` arriba, `low.html` abajo; `info.html` NO.
+- [ ] Prender **Include public/noise keys**: aparece también `info.html`, última.
+- [ ] Apagar **Only possible disclosures**: vuelven todas las filas, ordenadas por `#`.
+- [ ] El texto de progreso al terminar cuenta **3 possible disclosures** (no cuenta `info.html`).
+- [ ] **Issues**: navegando por el proxy a `http://127.0.0.1:8000/info.html` NO aparece ningún
+      issue de clave pública; a `high.txt` sí (HIGH). El filtro de severidad tiene **Low** y el
+      resumen dice `... · N low · ...`.
+
+Notas:
+- La firma de **hCaptcha** solo reconoce la clave de *test* (`10000000-ffff-...`), como se
+  pidió; las site keys reales de hCaptcha son un UUID cualquiera y no se detectan.
+- Se mantuvieron dos ampliaciones que ya existían: AWS también acepta `ASIA...` (credenciales
+  temporales) y la clave privada también acepta `ENCRYPTED` / `PGP`.
+
 ---
 
 ## Resumen: qué probar en cada fase

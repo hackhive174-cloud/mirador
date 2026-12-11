@@ -8,7 +8,7 @@
 #
 # Un hallazgo es: {"clase", "severidad", "nombre", "evidencia", "firma"}.
 #   clase     -> familia de la señal (disclosure, idor-candidate, ...)
-#   severidad -> high / medium / info (mismo orden que revisar.py)
+#   severidad -> high / medium / low / info (mismo orden que revisar.py)
 #   nombre    -> qué se encontró (texto corto, en inglés estilo Burp)
 #   evidencia -> el fragmento/param que lo disparó (una línea)
 #   firma     -> clave de dedup: dos peticiones con la misma firma y nombre son
@@ -209,6 +209,7 @@ def _disclosure(pet) -> list:
             "firma": host,  # el mismo secreto en un host = un solo aviso
         }
         for r in revisar.analizar(url, resp_body)
+        if not r.get("publico")  # claves públicas por diseño (reCAPTCHA, pk_...): no es issue
     ]
 
 

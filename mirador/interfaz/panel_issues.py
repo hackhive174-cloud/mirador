@@ -19,11 +19,11 @@ CLAVE_ENCENDIDO = "escaner_encendido"  # interruptor on/off, guardado en "ajuste
 INTERVALO = 2.0   # segundos entre pasadas del bucle
 LOTE = 50         # cuántas peticiones revisa por pasada
 
-COLORES = {"high": "red-7", "medium": "orange-8", "info": "blue-grey-5"}
+COLORES = {"high": "red-7", "medium": "orange-8", "low": "amber-9", "info": "blue-grey-5"}
 ESTADOS = ["nuevo", "revisado", "confirmado", "descartado"]
 
 COLUMNAS = [
-    # Se ordena por gravedad (rango 3/2/1); la celda dibuja el chip de color
+    # Se ordena por gravedad (rango 4/3/2/1); la celda dibuja el chip de color
     {"name": "severidad", "label": "Severity", "field": "rango", "sortable": True, "align": "left"},
     {"name": "nombre", "label": "Issue", "field": "nombre", "sortable": True, "align": "left"},
     {"name": "clase", "label": "Class", "field": "clase", "sortable": True, "align": "left"},
@@ -116,7 +116,7 @@ class Issues:
         with ui.row().classes("w-full items-center gap-4"):
             ui.switch("Scanner on", value=encendido, on_change=self.cambiar_encendido)
             self.filtro_sev = ui.select(
-                {"": "All severities", "high": "High", "medium": "Medium", "info": "Info"},
+                {"": "All severities", "high": "High", "medium": "Medium", "low": "Low", "info": "Info"},
                 value="", on_change=self.dibujar_tabla).props("dense").classes("w-44")
             self.ocultar_descartados = ui.switch("Hide dismissed", value=True,
                                                  on_change=self.dibujar_tabla)
@@ -181,7 +181,7 @@ class Issues:
         self.tabla.rows = rows
         self.tabla.update()
         self.resumen.text = (f"{conteo['total']} issues · {conteo['high']} high · "
-                             f"{conteo['medium']} medium · {conteo['info']} info")
+                             f"{conteo['medium']} medium · {conteo['low']} low · {conteo['info']} info")
 
     # ---------- Detalle y acciones ----------
 

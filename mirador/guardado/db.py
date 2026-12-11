@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS ajustes (
 # Hallazgos del escáner pasivo (pestaña Issues). Cada fila es "posible": señala
 # dónde mirar, no confirma nada. Cuelga de una petición del historial (id_peticion).
 # clase: disclosure, idor-candidate, csrf-candidate, reflected-input, etc.
-# severidad: high, medium o info (mismo orden que revisar.py).
+# severidad: high, medium, low o info (mismo orden que revisar.py).
 # estado: lo pone el usuario a medida que revisa (nuevo -> confirmado/descartado).
 # firma: clave de dedup (host + plantilla de ruta...). Dos peticiones distintas con la
 #   misma firma y nombre = el mismo hallazgo (así /users/1001 y /users/1002 no generan dos).
@@ -532,7 +532,7 @@ def borrar_hallazgo(con, id_hallazgo) -> None:
 
 def contar_hallazgos(con) -> dict:
     """Devuelve cuántos hallazgos hay por severidad y el total:
-    {"total": n, "high": n, "medium": n, "info": n}."""
+    {"total": n, "high": n, "medium": n, "low": n, "info": n}."""
     filas = con.execute(
         "SELECT severidad, count(*) FROM hallazgos GROUP BY severidad"
     ).fetchall()
@@ -541,5 +541,6 @@ def contar_hallazgos(con) -> dict:
         "total": sum(por_sev.values()),
         "high": por_sev.get("high", 0),
         "medium": por_sev.get("medium", 0),
+        "low": por_sev.get("low", 0),
         "info": por_sev.get("info", 0),
     }

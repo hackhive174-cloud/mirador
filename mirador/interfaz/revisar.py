@@ -12,11 +12,14 @@
 import hashlib
 import re
 
+from mirador.interfaz import secretos
+
 # Cuánto del body se revisa (las firmas están al principio; un volcado de 50 MB no hace falta leerlo entero)
 TOPE = 1_000_000
 
 # Para ordenar: la más grave primero
-ORDEN = {"high": 3, "medium": 2, "info": 1}
+# "low" lo usan los secretos que hay que verificar (ej: Google API key, ver secretos.py)
+ORDEN = {"high": 4, "medium": 3, "low": 2, "info": 1}
 
 M = re.MULTILINE
 I = re.IGNORECASE
@@ -28,6 +31,8 @@ def _re(patron, flags=0):
 
 # (severidad, nombre, patrón principal, patrón que además tiene que estar o None)
 # El patrón principal es el que se muestra como evidencia.
+# Las claves/tokens (AWS, GitHub, Stripe, Google API key...) NO están acá: las clasifica
+# secretos.py por subtipo, con su severidad real (pública / verificar / secreto de servidor).
 REGLAS_TEXTO = [
     # ----- high: secretos y archivos que no deberían estar publicados -----
     ("high", "Git repository exposed", _re(r"\Aref: refs/heads/\S+"), None),
@@ -35,11 +40,6 @@ REGLAS_TEXTO = [
     ("high", ".env file exposed",
      _re(r"^[A-Z][A-Z0-9_]*(PASSWORD|PASSWD|SECRET|_KEY|TOKEN|APP_KEY|DB_[A-Z]+|AWS_[A-Z_]+)[A-Z0-9_]*\s*=.*$", M),
      _re(r"(^[A-Z][A-Z0-9_]*=.*\n){2,}", M)),
-    ("high", "Private key", _re(r"-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY( BLOCK)?-----"), None),
-    ("high", "AWS access key", _re(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b"), None),
-    ("high", "GitHub token", _re(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"), None),
-    ("high", "Stripe live secret key", _re(r"\bsk_live_[0-9a-zA-Z]{20,}"), None),
-    ("high", "Slack token", _re(r"\bxox[baprs]-[0-9A-Za-z-]{10,}"), None),
     ("high", "SQL dump", _re(r"^-- (MySQL dump|MariaDB dump|PostgreSQL database dump)", M), None),
     ("high", "SQL dump", _re(r"\bCREATE TABLE\b"), _re(r"\bINSERT INTO\b")),
     ("high", ".htpasswd exposed", _re(r"^[\w.@-]+:(\$apr1\$|\$2[aby]\$|\{SHA\})\S+", M), None),
@@ -57,7 +57,6 @@ REGLAS_TEXTO = [
     ("medium", "PHP error", _re(r"<b>(Fatal error|Warning|Parse error|Notice)</b>:.{0,300} on line <b>\d+</b>", re.S), None),
     ("medium", "Java stack trace", _re(r"\bat (java|javax|org\.springframework|org\.apache)\.[\w.$]+\([\w.]+\.java:\d+\)"), None),
     ("medium", "Apache server-status", _re(r"Apache Server Status for"), None),
-    ("medium", "Google API key", _re(r"\bAIza[0-9A-Za-z_\-]{35}\b"), None),
     # ----- info: vale la pena mirarlo -----
     ("info", "Swagger / OpenAPI spec", _re(r'"(swagger|openapi)"\s*:\s*"\d'), None),
     ("info", "Private IP address",
@@ -86,17 +85,21 @@ def _evidencia(texto, inicio, fin, ancho=120):
 
 
 def analizar(url, body):
-    """Devuelve lo que parece filtración: [{"severidad", "nombre", "evidencia"}, ...],
-    de la más grave a la menos grave. Sin body, o sin nada raro: []."""
+    """Devuelve lo que parece filtración:
+        [{"severidad", "nombre", "evidencia", "publico", "nota"}, ...]
+    de la más grave a la menos grave (y, a igual severidad, lo público por diseño al final).
+    "publico" = True: clave pública por diseño (reCAPTCHA, Stripe pk_...), NO es bug; la UI
+    la oculta por defecto. Son candidatos, no bugs confirmados. Sin body o sin nada raro: []."""
     if not body:
         return []
     crudo = body[:TOPE]
     resultado, vistos = [], set()
 
-    def agregar(severidad, nombre, evidencia):
+    def agregar(severidad, nombre, evidencia, publico=False, nota=""):
         if nombre not in vistos:  # una vez por nombre (ej: "SQL dump" tiene dos reglas)
             vistos.add(nombre)
-            resultado.append({"severidad": severidad, "nombre": nombre, "evidencia": evidencia})
+            resultado.append({"severidad": severidad, "nombre": nombre, "evidencia": evidencia,
+                              "publico": publico, "nota": nota})
 
     for magia, nombre in FIRMAS_BINARIAS:
         if crudo.startswith(magia):
@@ -115,13 +118,26 @@ def analizar(url, body):
         if m and (ademas is None or ademas.search(texto)):
             agregar(severidad, nombre, _evidencia(texto, m.start(), m.end()))
 
-    resultado.sort(key=lambda r: -ORDEN[r["severidad"]])
+    # Secretos por subtipo: una fila por subtipo; si hay varios valores distintos se avisa
+    candidatos = secretos.clasificar(texto)
+    for c in candidatos:
+        if c["nombre"] in vistos:
+            continue
+        otros = sum(1 for o in candidatos if o["nombre"] == c["nombre"]) - 1
+        evidencia = _evidencia(texto, c["inicio"], c["fin"])
+        if otros:
+            evidencia += f" (+{otros} more distinct)"
+        agregar(c["severidad"], c["nombre"], evidencia, c["publico"], c["nota"])
+
+    resultado.sort(key=lambda r: (-ORDEN[r["severidad"]], r["publico"]))
     return resultado
 
 
-def peor(revision):
-    """La severidad más grave de una revisión ("high", "medium", "info"), o "" si no hay nada."""
-    return max((r["severidad"] for r in revision), key=ORDEN.get, default="")
+def peor(revision, incluir_publicos=True):
+    """La severidad más grave de una revisión ("high", "medium", "low", "info"), o "" si
+    no hay nada. Con incluir_publicos=False ignora lo público por diseño (ruido)."""
+    return max((r["severidad"] for r in revision if incluir_publicos or not r.get("publico")),
+               key=ORDEN.get, default="")
 
 
 # ---------- 200 falsos (soft-404) ----------
