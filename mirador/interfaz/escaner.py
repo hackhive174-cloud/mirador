@@ -37,9 +37,8 @@ def host_de(url) -> str:
     return (urlsplit(url).hostname or "").lower()
 
 
-def _headers(pet) -> list:
-    """Los headers de la request como lista de pares [nombre, valor]."""
-    crudo = _campo(pet, "req_headers", "[]")
+def _parse_headers(crudo) -> list:
+    """Convierte el JSON guardado de headers en una lista de pares [nombre, valor]."""
     if isinstance(crudo, (bytes, bytearray)):
         crudo = crudo.decode("utf-8", "replace")
     if isinstance(crudo, str):
@@ -50,6 +49,11 @@ def _headers(pet) -> list:
     return crudo or []
 
 
+def _headers(pet) -> list:
+    """Los headers de la request como lista de pares [nombre, valor]."""
+    return _parse_headers(_campo(pet, "req_headers", "[]"))
+
+
 def _header(headers, nombre) -> str:
     """El valor de un header (sin importar mayúsculas), o "" si no está."""
     nombre = nombre.lower()
@@ -57,6 +61,21 @@ def _header(headers, nombre) -> str:
         if len(par) == 2 and (par[0] or "").lower() == nombre:
             return par[1] or ""
     return ""
+
+
+def _resp_header(pet, nombre) -> str:
+    """El valor de un header de la RESPUESTA (sin importar mayúsculas), o "" si no está."""
+    return _header(_parse_headers(_campo(pet, "resp_headers", "[]")), nombre)
+
+
+def _cookies(headers) -> list:
+    """Pares (nombre, valor) de la cookie de la request."""
+    pares = []
+    for parte in _header(headers, "cookie").split(";"):
+        if "=" in parte:
+            nombre, valor = parte.split("=", 1)
+            pares.append((nombre.strip(), valor.strip()))
+    return pares
 
 
 def _params_query(url) -> list:
@@ -227,11 +246,76 @@ def _csrf(pet) -> list:
     }]
 
 
+def _reflejado(pet) -> list:
+    """Candidato a XSS reflejado: el valor de un parámetro de la request aparece tal cual
+    en una respuesta HTML. No confirma XSS (habría que ver si se escapa), pero dice qué
+    parámetro probar. Solo en respuestas HTML; se ignoran valores cortos o puramente
+    numéricos para bajar el ruido."""
+    resp_body = _campo(pet, "resp_body")
+    if not resp_body or "html" not in _resp_header(pet, "content-type").lower():
+        return []
+    if isinstance(resp_body, (bytes, bytearray)):
+        cuerpo = resp_body.decode("utf-8", "replace")
+    else:
+        cuerpo = resp_body
+    url = _campo(pet, "url", "")
+    headers = _headers(pet)
+    hits = []
+    for nombre, valor in _params_query(url) + _params_body(pet, headers):
+        if len(valor) >= 4 and re.search(r"[A-Za-z]", valor) and valor in cuerpo:
+            if nombre not in hits:
+                hits.append(nombre)
+    if not hits:
+        return []
+    return [{
+        "clase": "reflected-input",
+        "severidad": "medium",
+        "nombre": "Reflected input (XSS candidate)",
+        "evidencia": "params reflected in HTML: " + ", ".join(hits[:5]),
+        "firma": f"{host_de(url)} {plantilla_ruta(url)} reflect",  # uno por endpoint
+    }]
+
+
+# Nombres de cookie/parámetro que deciden permisos (si el usuario los controla, es una
+# señal de broken access control: probar a subirlos, como Admin=false -> true)
+NOMBRES_PRIV = {
+    "admin", "is_admin", "isadmin", "role", "roleid", "role_id", "roles", "user_type",
+    "usertype", "access_level", "accesslevel", "is_staff", "isstaff", "superuser",
+    "is_superuser", "privilege", "privileged", "level", "group", "groupid", "group_id",
+    "usergroup", "permissions", "perm", "acl",
+}
+
+
+def _privilege(pet) -> list:
+    """Parámetro de privilegio controlado por el usuario (broken access control): una
+    cookie o parámetro con nombre tipo admin/role/is_admin/user_type/access_level. Pista
+    para probar a cambiarlo (ver 'User role controlled by request parameter' en las notas)."""
+    url = _campo(pet, "url", "")
+    headers = _headers(pet)
+    hits = []
+    for donde, pares in (("cookie", _cookies(headers)),
+                         ("param", _params_query(url) + _params_body(pet, headers))):
+        for nombre, valor in pares:
+            if nombre.lower() in NOMBRES_PRIV:
+                hits.append(f"{donde} {nombre}={valor}")
+    if not hits:
+        return []
+    return [{
+        "clase": "privilege-param",
+        "severidad": "info",
+        "nombre": "Privilege/role parameter (user-controlled)",
+        "evidencia": "; ".join(hits[:3]),
+        "firma": f"{host_de(url)} {plantilla_ruta(url)} priv",
+    }]
+
+
 # Los detectores que miran la respuesta y/o la request. Se suman de a uno.
 DETECTORES = [
     _disclosure,
     _idor,
     _csrf,
+    _reflejado,
+    _privilege,
 ]
 
 

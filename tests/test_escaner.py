@@ -284,5 +284,65 @@ class TestDetectorCsrf(unittest.TestCase):
         self.assertNotIn("csrf-candidate", self.clases(pet))
 
 
+HTML = '[["Content-Type", "text/html"]]'
+
+
+class TestDetectorReflejado(unittest.TestCase):
+    def clases(self, pet):
+        return [h["clase"] for h in escaner.analizar_peticion(pet)]
+
+    def test_valor_reflejado_en_html(self):
+        pet = _pet("https://s.com/search?q=hello", resp_headers=HTML, resp_body=b"<p>hello</p>")
+        self.assertIn("reflected-input", self.clases(pet))
+
+    def test_no_html_no_salta(self):
+        pet = _pet("https://s.com/search?q=hello",
+                   resp_headers='[["Content-Type", "application/json"]]', resp_body=b'{"q":"hello"}')
+        self.assertNotIn("reflected-input", self.clases(pet))
+
+    def test_valor_corto_no_salta(self):
+        pet = _pet("https://s.com/search?q=hi", resp_headers=HTML, resp_body=b"<p>hi</p>")
+        self.assertNotIn("reflected-input", self.clases(pet))
+
+    def test_numerico_puro_no_salta(self):
+        pet = _pet("https://s.com/x?id=12345", resp_headers=HTML, resp_body=b"<p>12345</p>")
+        self.assertNotIn("reflected-input", self.clases(pet))
+
+    def test_no_reflejado_no_salta(self):
+        pet = _pet("https://s.com/search?q=hello", resp_headers=HTML, resp_body=b"<p>nada</p>")
+        self.assertNotIn("reflected-input", self.clases(pet))
+
+    def test_param_en_la_evidencia(self):
+        pet = _pet("https://s.com/search?q=hello", resp_headers=HTML, resp_body=b"<p>hello</p>")
+        h = [x for x in escaner.analizar_peticion(pet) if x["clase"] == "reflected-input"][0]
+        self.assertIn("q", h["evidencia"])
+
+
+class TestDetectorPrivilege(unittest.TestCase):
+    def clases(self, pet):
+        return [h["clase"] for h in escaner.analizar_peticion(pet)]
+
+    def test_cookie_admin(self):
+        pet = _pet("https://s.com/admin", req_headers='[["Cookie", "Admin=false"]]')
+        self.assertIn("privilege-param", self.clases(pet))
+
+    def test_param_role_en_query(self):
+        self.assertIn("privilege-param", self.clases(_pet("https://s.com/x?role=user")))
+
+    def test_param_roleid_en_body(self):
+        pet = _pet("https://s.com/update", metodo="POST",
+                   req_headers='[["Content-Type", "application/x-www-form-urlencoded"]]',
+                   req_body=b"email=a@a.com&roleid=1")
+        self.assertIn("privilege-param", self.clases(pet))
+
+    def test_peticion_normal_no_salta(self):
+        self.assertNotIn("privilege-param", self.clases(_pet("https://s.com/x?foo=bar")))
+
+    def test_evidencia_muestra_nombre_y_valor(self):
+        pet = _pet("https://s.com/admin", req_headers='[["Cookie", "Admin=false"]]')
+        h = [x for x in escaner.analizar_peticion(pet) if x["clase"] == "privilege-param"][0]
+        self.assertIn("Admin=false", h["evidencia"])
+
+
 if __name__ == "__main__":
     unittest.main()

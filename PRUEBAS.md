@@ -1354,7 +1354,11 @@ no una confirmación.
   - **csrf-candidate** (medium): POST/PUT/PATCH/DELETE autenticado por cookie, en forma de
     formulario, sin token anti-CSRF. Descarta lo no-CSRFeable (sin cookie, JSON,
     X-Requested-With).
-  - *Faltan: XSS reflejado, privilege-param, mass-assignment, open-redirect, cookie-flags.*
+  - **reflected-input** (medium, candidato XSS): un valor de parámetro aparece tal cual en
+    una respuesta HTML. Ignora valores cortos o numéricos puros. Firma = host + endpoint.
+  - **privilege-param** (info, broken access control): cookie/param que decide permisos
+    (`Admin`, `role`, `roleid`, `user_type`, `access_level`...). Pista para probar a subirlo.
+  - *Faltan: mass-assignment, open-redirect, cookie-flags.*
 - `mirador/interfaz/panel_issues.py`: la pestaña + un bucle en segundo plano que corre
   solo (cada 2 s) usando `escanear_pendientes`. Un interruptor **Scanner on** lo prende/apaga.
 - `mirador/interfaz/__main__.py`: pestaña nueva **Issues** (arriba, después de Comparer).
