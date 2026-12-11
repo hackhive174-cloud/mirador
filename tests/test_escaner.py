@@ -344,5 +344,109 @@ class TestDetectorPrivilege(unittest.TestCase):
         self.assertIn("Admin=false", h["evidencia"])
 
 
+JSON = '[["Content-Type", "application/json"]]'
+
+
+class TestDetectorMassAssignment(unittest.TestCase):
+    def clases(self, pet):
+        return [h["clase"] for h in escaner.analizar_peticion(pet)]
+
+    def test_campo_sensible_en_json(self):
+        pet = _pet("https://s.com/api/me", resp_headers=JSON,
+                   resp_body=b'{"id": 1, "name": "ana", "is_admin": false}')
+        self.assertIn("mass-assignment-hint", self.clases(pet))
+
+    def test_campo_anidado(self):
+        pet = _pet("https://s.com/api/me", resp_headers=JSON,
+                   resp_body=b'{"user": {"role": "member"}}')
+        self.assertIn("mass-assignment-hint", self.clases(pet))
+
+    def test_json_sin_content_type_igual_salta(self):
+        # algunos APIs no marcan el content-type: igual se parsea si pinta a JSON
+        pet = _pet("https://s.com/api/me", resp_body=b'{"balance": 100}')
+        self.assertIn("mass-assignment-hint", self.clases(pet))
+
+    def test_json_normal_no_salta(self):
+        pet = _pet("https://s.com/api/me", resp_headers=JSON,
+                   resp_body=b'{"id": 1, "name": "ana"}')
+        self.assertNotIn("mass-assignment-hint", self.clases(pet))
+
+    def test_html_con_la_palabra_no_salta(self):
+        pet = _pet("https://s.com/x", resp_headers=HTML, resp_body=b"<p>is_admin</p>")
+        self.assertNotIn("mass-assignment-hint", self.clases(pet))
+
+    def test_evidencia_lista_el_campo(self):
+        pet = _pet("https://s.com/api/me", resp_headers=JSON,
+                   resp_body=b'{"role": "user", "verified": true}')
+        h = [x for x in escaner.analizar_peticion(pet)
+             if x["clase"] == "mass-assignment-hint"][0]
+        self.assertIn("role", h["evidencia"])
+
+
+class TestDetectorOpenRedirect(unittest.TestCase):
+    def clases(self, pet):
+        return [h["clase"] for h in escaner.analizar_peticion(pet)]
+
+    def test_url_absoluta_en_next(self):
+        pet = _pet("https://s.com/login?next=https://evil.com")
+        self.assertIn("open-redirect-candidate", self.clases(pet))
+
+    def test_protocol_relative(self):
+        pet = _pet("https://s.com/go?redirect=//evil.com")
+        self.assertIn("open-redirect-candidate", self.clases(pet))
+
+    def test_ruta_absoluta(self):
+        pet = _pet("https://s.com/go?returnurl=/dashboard")
+        self.assertIn("open-redirect-candidate", self.clases(pet))
+
+    def test_valor_no_url_no_salta(self):
+        self.assertNotIn("open-redirect-candidate", self.clases(_pet("https://s.com/go?next=2")))
+
+    def test_param_no_redir_no_salta(self):
+        pet = _pet("https://s.com/go?sort=https://evil.com")
+        self.assertNotIn("open-redirect-candidate", self.clases(pet))
+
+    def test_en_body(self):
+        pet = _pet("https://s.com/go", metodo="POST",
+                   req_headers='[["Content-Type", "application/x-www-form-urlencoded"]]',
+                   req_body=b"redirect=https://evil.com")
+        self.assertIn("open-redirect-candidate", self.clases(pet))
+
+    def test_evidencia_muestra_la_url(self):
+        pet = _pet("https://s.com/login?next=https://evil.com")
+        h = [x for x in escaner.analizar_peticion(pet)
+             if x["clase"] == "open-redirect-candidate"][0]
+        self.assertIn("evil.com", h["evidencia"])
+
+
+class TestDetectorCookieFlags(unittest.TestCase):
+    def clases(self, pet):
+        return [h["clase"] for h in escaner.analizar_peticion(pet)]
+
+    def test_cookie_sin_flags(self):
+        pet = _pet("https://s.com/login", resp_headers='[["Set-Cookie", "session=abc; Path=/"]]')
+        self.assertIn("cookie-flags", self.clases(pet))
+
+    def test_cookie_con_ambos_flags_no_salta(self):
+        pet = _pet("https://s.com/login",
+                   resp_headers='[["Set-Cookie", "session=abc; HttpOnly; Secure"]]')
+        self.assertNotIn("cookie-flags", self.clases(pet))
+
+    def test_sin_set_cookie_no_salta(self):
+        self.assertNotIn("cookie-flags", self.clases(_pet("https://s.com/x")))
+
+    def test_solo_falta_httponly(self):
+        pet = _pet("https://s.com/login", resp_headers='[["Set-Cookie", "session=abc; Secure"]]')
+        h = [x for x in escaner.analizar_peticion(pet) if x["clase"] == "cookie-flags"][0]
+        self.assertIn("session (no HttpOnly)", h["evidencia"])
+
+    def test_varias_cookies_en_la_evidencia(self):
+        pet = _pet("https://s.com/login",
+                   resp_headers='[["Set-Cookie", "a=1; HttpOnly"], ["Set-Cookie", "b=2; Secure"]]')
+        h = [x for x in escaner.analizar_peticion(pet) if x["clase"] == "cookie-flags"][0]
+        self.assertIn("a (no Secure)", h["evidencia"])
+        self.assertIn("b (no HttpOnly)", h["evidencia"])
+
+
 if __name__ == "__main__":
     unittest.main()

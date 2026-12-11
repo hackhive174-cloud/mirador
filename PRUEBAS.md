@@ -1358,7 +1358,14 @@ no una confirmación.
     una respuesta HTML. Ignora valores cortos o numéricos puros. Firma = host + endpoint.
   - **privilege-param** (info, broken access control): cookie/param que decide permisos
     (`Admin`, `role`, `roleid`, `user_type`, `access_level`...). Pista para probar a subirlo.
-  - *Faltan: mass-assignment, open-redirect, cookie-flags.*
+  - **mass-assignment-hint** (info): la respuesta JSON expone un campo sensible (`role`,
+    `is_admin`, `balance`, `verified`...). Pista de qué campo mandar en un POST/PUT a ver si
+    el servidor lo acepta. Firma = host + endpoint.
+  - **open-redirect-candidate** (info): un param de redirección (`next`, `redirect`, `url`,
+    `returnurl`...) con valor que pinta a URL (`http(s)://`, `//host`, `/ruta`). Firma = host + endpoint.
+  - **cookie-flags** (info): la respuesta setea una cookie sin `HttpOnly` y/o `Secure`.
+    Un aviso por host (la política de cookies suele ser del sitio entero).
+  - *Con estos tres se cierra la v1 pasiva. Lo que sigue (fase 2) es testeo activo opcional.*
 - `mirador/interfaz/panel_issues.py`: la pestaña + un bucle en segundo plano que corre
   solo (cada 2 s) usando `escanear_pendientes`. Un interruptor **Scanner on** lo prende/apaga.
 - `mirador/interfaz/__main__.py`: pestaña nueva **Issues** (arriba, después de Comparer).
@@ -1383,6 +1390,9 @@ no una confirmación.
       (`/perfil?id=1001`, `/users/1001`, `/download-transcript/2.txt`) aparece como
       **IDOR candidate** (info), y un POST de formulario autenticado por cookie sin token
       (ej. cambiar email) como **CSRF candidate** (medium).
+- [ ] Una respuesta JSON con un campo tipo `is_admin`/`role`/`balance` da **mass-assignment
+      hint** (info); un param `?next=https://evil.com` da **open redirect candidate** (info);
+      una cookie seteada sin `HttpOnly`/`Secure` da **cookie-flags** (info).
 - [ ] El contador de arriba muestra `N issues · x high · y medium · z info`.
 - [ ] Click en una fila → abajo se ve la **evidencia**; **Send to Repeater** la abre en el
       Repeater; **Show in HTTP history** la abre en el Historial.

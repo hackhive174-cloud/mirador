@@ -68,6 +68,31 @@ def _resp_header(pet, nombre) -> str:
     return _header(_parse_headers(_campo(pet, "resp_headers", "[]")), nombre)
 
 
+def _resp_headers_todos(pet, nombre) -> list:
+    """TODOS los valores de un header de la respuesta (ej: varios Set-Cookie)."""
+    nombre = nombre.lower()
+    return [par[1] or "" for par in _parse_headers(_campo(pet, "resp_headers", "[]"))
+            if len(par) == 2 and (par[0] or "").lower() == nombre]
+
+
+def _resp_json(pet):
+    """El body de la respuesta parseado como JSON, o None si no es JSON / no parsea.
+    Acepta por content-type o porque el cuerpo arranca con { o [ (algunos APIs no marcan
+    bien el content-type)."""
+    cuerpo = _campo(pet, "resp_body")
+    if not cuerpo:
+        return None
+    if isinstance(cuerpo, (bytes, bytearray)):
+        cuerpo = cuerpo.decode("utf-8", "replace")
+    pinta_json = cuerpo.lstrip()[:1] in ("{", "[")
+    if "json" not in _resp_header(pet, "content-type").lower() and not pinta_json:
+        return None
+    try:
+        return json.loads(cuerpo)
+    except ValueError:
+        return None
+
+
 def _cookies(headers) -> list:
     """Pares (nombre, valor) de la cookie de la request."""
     pares = []
@@ -309,6 +334,119 @@ def _privilege(pet) -> list:
     }]
 
 
+# ---------- Mass assignment (campos sensibles expuestos en la respuesta) ----------
+
+# Nombres de campo que, si la API los DEVUELVE, sugieren que a lo mejor también los
+# ACEPTA al crear/editar (mass assignment): mandar role/is_admin/balance en el body y
+# ver si el servidor los toma. Ver 'mass assignment' en las notas. Lista acotada a
+# campos claramente sensibles para no marcar JSON normal.
+NOMBRES_MASS = {
+    "role", "roleid", "role_id", "roles", "admin", "is_admin", "isadmin",
+    "is_staff", "isstaff", "superuser", "is_superuser", "verified", "is_verified",
+    "email_verified", "balance", "credit", "credits", "premium", "is_premium",
+    "discount", "access_level", "accesslevel", "privilege", "privileged", "permissions",
+}
+
+
+def _claves_json(obj, acc) -> None:
+    """Junta en 'acc' (set) todas las claves de un JSON, en minúsculas, a cualquier nivel."""
+    if isinstance(obj, dict):
+        for clave, valor in obj.items():
+            acc.add(str(clave).lower())
+            _claves_json(valor, acc)
+    elif isinstance(obj, list):
+        for valor in obj:
+            _claves_json(valor, acc)
+
+
+def _mass_assignment(pet) -> list:
+    """Pista de mass assignment: la respuesta JSON expone un campo sensible (role, is_admin,
+    balance...). Dice qué campo probar a mandar en un POST/PUT para ver si el servidor lo
+    acepta. Solo pista: confirmar a mano (ver notas)."""
+    obj = _resp_json(pet)
+    if obj is None:
+        return []
+    claves = set()
+    _claves_json(obj, claves)
+    hits = sorted(claves & NOMBRES_MASS)
+    if not hits:
+        return []
+    url = _campo(pet, "url", "")
+    return [{
+        "clase": "mass-assignment-hint",
+        "severidad": "info",
+        "nombre": "Mass assignment hint (sensitive field in response)",
+        "evidencia": "fields exposed: " + ", ".join(hits[:5]),
+        "firma": f"{host_de(url)} {plantilla_ruta(url)} mass",  # uno por endpoint
+    }]
+
+
+# ---------- Open redirect ----------
+
+# Nombres de parámetro que suelen llevar una URL de redirección
+NOMBRES_REDIR = {
+    "url", "redirect", "redirect_url", "redirect_uri", "redirecturl", "redir",
+    "next", "return", "returnurl", "return_url", "returnto", "return_to",
+    "dest", "destination", "continue", "goto", "target", "forward", "callback",
+    "rurl", "backurl", "returnuri",
+}
+
+# Valor que "pinta" a URL que podría mandar fuera del sitio: absoluta (http[s]://),
+# protocol-relative (//host) o una ruta absoluta (/algo). parse_qsl ya decodifica el %.
+RE_URLISH = re.compile(r"^(https?:)?//|^/[^/\s]")
+
+
+def _open_redirect(pet) -> list:
+    """Candidato a open redirect: un parámetro con nombre de redirección (next, redirect,
+    url, return...) cuyo valor pinta a URL. Pista para probar a apuntarlo a un sitio externo
+    (ver notas). Solo pista: confirmar a mano."""
+    url = _campo(pet, "url", "")
+    headers = _headers(pet)
+    hits = []
+    for nombre, valor in _params_query(url) + _params_body(pet, headers):
+        if nombre.lower() in NOMBRES_REDIR and RE_URLISH.match(valor or ""):
+            par = f"{nombre}={valor}"
+            if par not in hits:
+                hits.append(par)
+    if not hits:
+        return []
+    return [{
+        "clase": "open-redirect-candidate",
+        "severidad": "info",
+        "nombre": "Open redirect candidate (URL in redirect parameter)",
+        "evidencia": "; ".join(hits[:3]),
+        "firma": f"{host_de(url)} {plantilla_ruta(url)} redirect",  # uno por endpoint
+    }]
+
+
+# ---------- Cookie flags ----------
+
+def _cookie_flags(pet) -> list:
+    """Cookies que la respuesta setea sin HttpOnly y/o Secure. Sin HttpOnly se puede leer
+    desde JS (roba sesión vía XSS); sin Secure viaja en claro. Un aviso por host (la política
+    de cookies suele ser del sitio entero)."""
+    hits = []
+    for crudo in _resp_headers_todos(pet, "set-cookie"):
+        nombre = crudo.split("=", 1)[0].strip()
+        if not nombre:
+            continue
+        bajo = crudo.lower()
+        faltan = [f for f, marca in (("HttpOnly", "httponly"), ("Secure", "secure"))
+                  if marca not in bajo]
+        if faltan:
+            hits.append(f"{nombre} (no {', '.join(faltan)})")
+    if not hits:
+        return []
+    url = _campo(pet, "url", "")
+    return [{
+        "clase": "cookie-flags",
+        "severidad": "info",
+        "nombre": "Cookie without HttpOnly/Secure flag",
+        "evidencia": "; ".join(hits[:4]),
+        "firma": f"{host_de(url)} cookie-flags",  # uno por host
+    }]
+
+
 # Los detectores que miran la respuesta y/o la request. Se suman de a uno.
 DETECTORES = [
     _disclosure,
@@ -316,6 +454,9 @@ DETECTORES = [
     _csrf,
     _reflejado,
     _privilege,
+    _mass_assignment,
+    _open_redirect,
+    _cookie_flags,
 ]
 
 
