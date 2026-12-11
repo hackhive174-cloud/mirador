@@ -1404,6 +1404,27 @@ no una confirmación.
 - [ ] Historial, Intercept y Discovery funcionan igual que antes.
 - [ ] La base `datos/mirador.db` abre sin error (se le agregan `hallazgos` y `escaneada`).
 
+### Fase 2 — pruebas activas (en curso)
+
+Llevar cada hallazgo de "posible" a "confirmado" mandando **una** petición de prueba. Opt-in
+(un click por hallazgo), solo técnicas que NO cambian datos. El motor sigue sin tocarse: se
+reusa `http_crudo.enviar`.
+
+- **Paso 1 (hecho):** `mirador/interfaz/pruebas_activas.py` — lógica pura. Arma la variante y
+  sabe confirmar. Primer detector: **open redirect** (pone el param de redirección apuntando
+  al host centinela `mirador-oob.example`; confirma si la respuesta es 3xx con `Location` a
+  ese host). Todavía NO dispara nada ni hay botón; eso es el paso 2.
+  ```powershell
+  .\.venv-interfaz\Scripts\python.exe -m unittest tests.test_pruebas_activas -v
+  ```
+  - [ ] Todos en verde (14 tests).
+- **Paso 2 (pendiente):** botón **Test this** en la tarjeta del issue + columna `prueba` en
+  `db.py`; dispara `pruebas_activas` con `http_crudo.enviar(..., "scanner")` y marca el issue
+  **Confirmed / Not confirmed**.
+- Siguientes: reflected-XSS (marcador único), IDOR por GET (comparar respuestas). CSRF/
+  privilege/mass-assignment NO se prueban solos (cambian datos): solo se arman y se abren en
+  el Repeater.
+
 ---
 
 ## Resumen: qué probar en cada fase
