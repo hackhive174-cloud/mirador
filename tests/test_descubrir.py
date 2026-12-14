@@ -23,6 +23,13 @@ class TestLista(unittest.TestCase):
         self.assertGreater(len(palabras), 4000)
         self.assertIn("admin", palabras)
 
+    def test_lista_ocultos(self):
+        palabras = descubrir.cargar_lista_incluida(descubrir.LISTA_OCULTOS)
+        self.assertTrue(40 < len(palabras) < 200, len(palabras))  # chica a propósito
+        for esperada in (".env", ".git/HEAD", "backup.sql", ".DS_Store"):
+            self.assertIn(esperada, palabras)
+        self.assertFalse(any(p.startswith("#") for p in palabras))  # comentarios fuera
+
 
 class TestSecLists(unittest.TestCase):
     def setUp(self):

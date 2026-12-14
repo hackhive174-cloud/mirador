@@ -13,6 +13,7 @@ from mirador.interfaz.comparer import Comparer
 from mirador.interfaz.decoder import Decoder
 from mirador.interfaz.detalle import Detalle
 from mirador.interfaz.discovery import Discovery
+from mirador.interfaz.panel_tecnologia import PanelTecnologia
 from mirador.interfaz.fuzzer import Fuzzer
 from mirador.interfaz.git_expuesto import GitExpuesto
 from mirador.interfaz.historial import Historial
@@ -34,7 +35,8 @@ GRUPOS = [
     ("repeater", "Repeater", []),
     ("decoder", "Decoder", []),
     ("comparer", "Comparer", []),
-    ("discovery", "Discovery", [("disco", "Discover"), ("git-exposed", "Git Exposed")]),
+    ("discovery", "Discovery", [("disco", "Discover"), ("git-exposed", "Git Exposed"),
+                                ("tecnologias", "Technologies")]),
     ("issues", "Issues", []),
 ]
 
@@ -182,6 +184,8 @@ def pagina():
             partes["disco"] = Discovery(ver_en_historial)
         with ui.tab_panel("git-exposed"):
             partes["git-exposed"] = GitExpuesto()
+        with ui.tab_panel("tecnologias"):
+            PanelTecnologia()
         with ui.tab_panel("scope"):
             PanelScope()
         with ui.tab_panel("sitemap"):

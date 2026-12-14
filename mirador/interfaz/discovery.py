@@ -68,6 +68,7 @@ def filtrar_filas(filas, solo_revision, incluir_publicos):
     return sorted(elegidas, key=lambda f: (-f["rango"], f["n"]))
 
 INCLUIDA = "incluida"
+OCULTOS = "ocultos"
 OTRA = "otra"
 PROPIA = "propia"
 SECLISTS = "seclists:"  # + nombre del archivo, ej: "seclists:quickhits.txt"
@@ -75,7 +76,8 @@ SECLISTS = "seclists:"  # + nombre del archivo, ej: "seclists:quickhits.txt"
 
 def opciones_lista():
     """Opciones del selector de wordlist: la incluida, las del catálogo, otra y propia."""
-    opciones = {INCLUIDA: "common.txt · bundled, the feroxbuster one (~4.7k)"}
+    opciones = {INCLUIDA: "common.txt · bundled, the feroxbuster one (~4.7k)",
+                OCULTOS: "hidden-files.txt · bundled, small: .env, .git, backups, dumps (~90)"}
     for nombre, descripcion in descubrir.CATALOGO:
         opciones[SECLISTS + nombre] = f"{nombre} · {descripcion}"
     opciones[OTRA] = "Other from SecLists (type the name)..."
@@ -159,6 +161,7 @@ class Discovery:
         self.ver_en_historial = ver_en_historial
         self.version_vista = -1  # qué versión de BUSQUEDA muestra esta página
         self._incluida = None  # se lee del disco la primera vez que se usa
+        self._ocultos = None   # idem, la lista chica de archivos ocultos
         self._bajadas = {}     # nombre de SecLists -> palabras (ya bajadas o leídas de datos/listas/)
 
         ui.label(
@@ -267,6 +270,10 @@ class Discovery:
         """Las palabras de la lista elegida, o None si es de SecLists y todavía no se bajó."""
         if self.fuente.value == INCLUIDA:
             return self.lista_incluida()
+        if self.fuente.value == OCULTOS:
+            if self._ocultos is None:
+                self._ocultos = descubrir.cargar_lista_incluida(descubrir.LISTA_OCULTOS)
+            return self._ocultos
         if self.fuente.value == PROPIA:
             return descubrir.leer_lista(self.caja_lista.value)
         return self._bajadas.get(self.nombre_seclists())

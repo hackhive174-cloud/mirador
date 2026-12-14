@@ -159,6 +159,8 @@ Sub-pestaña **Discover**: wordlisting con `common.txt` (y wordlist propia), rec
 códigos configurables, paralelo, aviso fuera de scope.
 Sub-pestaña **Git Exposed** (extensión de Fase 7): dump de `.git/` expuesto con `dulwich`,
 navegación de commits/files/diff/scan de secretos — sin consola git externa.
+Wordlist chica incluida de archivos ocultos (`ocultos.txt`). Sub-pestaña **Technologies**:
+fingerprint de tecnología por host desde lo capturado (headers, cookies, HTML).
 
 ---
 

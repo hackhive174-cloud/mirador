@@ -1,0 +1,85 @@
+# Archivos y carpetas ocultos o olvidados que suelen filtrar algo. Lista propia de mirador,
+# chica a propósito (se corre en segundos). Discovery revisa cada respuesta con revisar.py.
+# Repositorios / control de versiones
+.git/HEAD
+.git/config
+.git/index
+.gitignore
+.svn/entries
+.svn/wc.db
+.hg/hgrc
+.bzr/branch-format
+# Variables de entorno y configuración
+.env
+.env.local
+.env.dev
+.env.development
+.env.prod
+.env.production
+.env.backup
+.env.bak
+.env.old
+.env.example
+config.php.bak
+config.php.old
+config.php~
+wp-config.php.bak
+wp-config.php~
+wp-config.php.save
+settings.py.bak
+web.config
+web.config.bak
+appsettings.json
+appsettings.Development.json
+config.json
+config.yml
+config.yaml
+.npmrc
+.yarnrc
+.dockerenv
+Dockerfile
+docker-compose.yml
+.travis.yml
+.gitlab-ci.yml
+# Restos del sistema / editores
+.DS_Store
+Thumbs.db
+.idea/workspace.xml
+.vscode/settings.json
+.vscode/sftp.json
+sftp-config.json
+.bash_history
+.history
+# Servidor web
+.htaccess
+.htpasswd
+server-status
+server-info
+phpinfo.php
+info.php
+# Backups y dumps
+backup.zip
+backup.tar.gz
+backup.sql
+dump.sql
+db.sql
+database.sql
+site.zip
+www.zip
+# Dependencias (dicen versiones)
+composer.json
+composer.lock
+package.json
+package-lock.json
+yarn.lock
+Gemfile.lock
+requirements.txt
+# Documentación de API / metadatos
+swagger.json
+openapi.json
+api-docs
+.well-known/security.txt
+crossdomain.xml
+clientaccesspolicy.xml
+robots.txt
+sitemap.xml

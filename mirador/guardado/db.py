@@ -496,6 +496,17 @@ def alternar_marca(con, id_peticion) -> None:
     con.commit()
 
 
+def respuestas_para_huellas(con, limite=3000, tope_body=200_000) -> list:
+    """Las últimas respuestas HTTP (sin frames WebSocket) con url, headers y el principio
+    del body: lo que necesita el fingerprint de tecnología. El body se corta en la base
+    (substr) para no traer megas a memoria."""
+    return con.execute(
+        "SELECT id, url, resp_headers, substr(resp_body, 1, ?) AS resp_body FROM peticiones"
+        " WHERE status IS NOT NULL AND origen != 'websocket' ORDER BY id DESC LIMIT ?",
+        (tope_body, limite),
+    ).fetchall()
+
+
 def obtener(con, id_peticion):
     """Devuelve una petición completa (con bodies), o None si no existe."""
     return con.execute(

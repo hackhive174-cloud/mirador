@@ -1778,6 +1778,66 @@ hice click en la interfaz: B queda para vos.
 
 ---
 
+## Discovery — archivos ocultos + fingerprint de tecnología
+
+**Qué cambió** (solo interfaz; el motor no se toca)
+
+- **Fuzzing de directorios/archivos: ya existía** (Discovery > Discover: wordlist, recursión,
+  calibración de 200 falsos, `revisar.py` sobre cada respuesta). No lo dupliqué en el Intruder
+  (sería un mecanismo paralelo): le agregué una **wordlist chica incluida en el repo**,
+  `mirador/listas/ocultos.txt` (~85 entradas: `.env*`, `.git/HEAD`, `.svn/entries`, backups,
+  dumps `.sql`, `.DS_Store`, configs de editores, `phpinfo.php`, `swagger.json`...). En el selector
+  **Wordlist** aparece como `hidden-files.txt · bundled, small`.
+- **Fingerprint de tecnología**: sub-pestaña nueva **Discovery > Technologies**. Lógica pura en
+  `mirador/interfaz/tecnologia.py`; la pestaña en `panel_tecnologia.py`. **No manda nada**: lee lo
+  ya capturado (últimas 3000 respuestas, body cortado a 200 KB en la base) y deduce por host:
+  - headers `Server` / `X-Powered-By` como `Producto/versión` (nginx, Apache, IIS, Werkzeug, PHP,
+    Express, ASP.NET...), `X-AspNet-Version`, `X-Generator`;
+  - headers que delatan CDN/hosting (`CF-RAY` Cloudflare, `X-Amz-Cf-Id` CloudFront, Vercel, Varnish...);
+  - cookies (`PHPSESSID` PHP, `JSESSIONID` Java, `laravel_session`, `csrftoken` Django, `wordpress_*`...);
+  - HTML (`/wp-content/`, `__NEXT_DATA__`, `ng-version`, jQuery con versión, `<meta name="generator">`...).
+  Una fila por (host, tecnología) con **Version** (solo si alguna respuesta la dijo; si hubo
+  varias, las muestra todas), **Seen** y **Evidence**. Filtro por host y **In-scope hosts only**.
+- `db.respuestas_para_huellas()`: la consulta (solo lectura). Probada sobre una copia de solo
+  lectura de tu base: 30 respuestas → 2 hosts, sin errores, 0,1 s.
+
+**Prueba A: tests**
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_tecnologia tests.test_descubrir -v
+```
+- [ ] Todo `OK`.
+
+**Prueba B: archivos ocultos** (objetivo corriendo)
+- [ ] **Discovery > Discover**, Base URL `http://127.0.0.1:5000/`, Wordlist
+      **hidden-files.txt** → el contador dice ~85 words.
+- [ ] **Start**: termina en segundos. En el objetivo local casi nada existe: no debería haber
+      hallazgos falsos (la calibración de 200 falsos sigue andando).
+- [ ] (Si tenés un sitio de práctica con `.env` o `.git/` expuesto, en scope) aparece con su
+      clasificación de **revisar.py** (ej. `.git/HEAD` → disclosure).
+
+**Prueba C: Technologies**
+- [ ] Navegá un poco el objetivo por el proxy (`/`, `/login`, `/cookies`).
+- [ ] **Discovery > Technologies** → **Refresh**: host `127.0.0.1` con **Werkzeug** y **Python**
+      (con versión), evidencia `Server: Werkzeug/... Python/...`.
+- [ ] Navegá algún sitio real en scope (ej. uno con WordPress o Cloudflare) y **Refresh**: aparecen
+      sus tecnologías con evidencia.
+- [ ] Filtro **Host** muestra solo ese host. **In-scope hosts only** con reglas de Scope: solo los
+      hosts en scope (sin reglas de incluir no filtra).
+
+**Lo que probé yo:** tests (359 de interfaz, 38 de motor: OK) y el fingerprint sobre una copia de
+solo lectura de tu base. **No** hice click en la interfaz: B y C quedan para vos.
+
+**Dudas**
+- **DISC-1. Pediste fuzzing "reusando la base del Intruder";** usé Discovery porque ya es el fuzzer
+  de contenido (con recursión y anti-200-falsos) y el Intruder es para parámetros. Hacerlo dos veces
+  rompería la regla de no duplicar. Si lo querías en el Intruder igual, avisame.
+- **DISC-2. El fingerprint no se guarda:** se calcula al apretar **Refresh** (y al abrir la página)
+  desde el historial. Si borrás el historial, desaparece.
+- **DISC-3. Es por firmas conocidas:** lo que no está en las reglas de `tecnologia.py` no aparece
+  (no se adivina). Agregar una firma es una línea.
+
+---
+
 ## Resumen: qué probar en cada fase
 
 Cada fase tiene su sección arriba con los pasos exactos. En orden:

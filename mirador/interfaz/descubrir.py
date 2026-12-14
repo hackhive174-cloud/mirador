@@ -28,6 +28,8 @@ from mirador.interfaz import http_crudo, revisar
 
 # La wordlist que viene con mirador (SecLists, Discovery/Web-Content/common.txt)
 LISTA_INCLUIDA = Path(__file__).parent.parent / "listas" / "common.txt"
+# Lista chica propia de archivos ocultos / olvidados (.env, .git/HEAD, backups, dumps...)
+LISTA_OCULTOS = Path(__file__).parent.parent / "listas" / "ocultos.txt"
 
 CODIGOS_DEFECTO = "200,204,301,302,307,308,401,403,405"
 REDIRECCIONES = {301, 302, 303, 307, 308}
@@ -53,8 +55,9 @@ def leer_lista(texto):
     return palabras
 
 
-def cargar_lista_incluida():
-    return leer_lista(LISTA_INCLUIDA.read_text(encoding="utf-8", errors="replace"))
+def cargar_lista_incluida(ruta=LISTA_INCLUIDA):
+    """Lee una de las listas que vienen con mirador (common.txt por defecto, u ocultos.txt)."""
+    return leer_lista(ruta.read_text(encoding="utf-8", errors="replace"))
 
 
 # ---------- Otras listas de SecLists (se bajan la primera vez y quedan en datos/listas/) ----------
