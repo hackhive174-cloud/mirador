@@ -13,6 +13,8 @@ COLUMNAS = [
     {"name": "activa", "label": "Enabled", "field": "activa", "align": "left"},
     {"name": "tipo", "label": "Type", "field": "tipo", "align": "left"},
     {"name": "patron", "label": "Pattern", "field": "patron", "align": "left", "classes": "font-mono"},
+    # eligible_for_bounty del CSV de HackerOne (las manuales no tienen el dato)
+    {"name": "bounty", "label": "Bounty", "field": "bounty", "align": "left"},
     {"name": "aviso", "label": "", "field": "aviso", "align": "left", "classes": "text-red"},
     {"name": "borrar", "label": "", "field": "borrar"},
 ]
@@ -30,6 +32,18 @@ CELDA_BORRAR = """
     <q-icon name="delete_outline" color="grey-7" size="xs" />
 </q-td>
 """
+
+# Valor guardado en scope_reglas.bounty -> texto en la tabla (None = sin dato)
+TEXTOS_BOUNTY = {1: "Pays", 0: "No bounty", None: "no data"}
+
+COLUMNAS_FUERA = [
+    {"name": "identificador", "label": "Identifier", "field": "identificador",
+     "align": "left", "classes": "font-mono"},
+    {"name": "tipo", "label": "Asset type", "field": "tipo", "align": "left"},
+    {"name": "enviable", "label": "Eligible for submission", "field": "enviable", "align": "left"},
+    {"name": "recompensa", "label": "Eligible for bounty", "field": "recompensa", "align": "left"},
+    {"name": "motivo", "label": "Why", "field": "motivo", "align": "left"},
+]
 
 AYUDA = (
     "example.com = that host only  ·  *.example.com = with subdomains  ·  "
@@ -64,8 +78,12 @@ class PanelScope:
         self.tabla.on("alternar", lambda e: self.alternar(e.args))
         self.tabla.on("borrar", lambda e: self.borrar(e.args))
 
-        # Resultado del último "Import CSV": qué quedó fuera del alcance de mirador (no va al proxy)
+        # Mensaje del último "Import CSV" (solo en esta sesión: errores, cuántas entraron)
         self.caja_csv = ui.column().classes("w-full")
+        # Assets fuera del alcance de mirador: se guardan en la base (tabla scope_fuera),
+        # así que se vuelven a ver al reabrir mirador. No van al proxy.
+        self.caja_fuera = ui.column().classes("w-full")
+        self.mostrar_fuera()
 
         # Importar scope de un programa de HackerOne (Fase 6)
         ui.separator()
@@ -109,6 +127,8 @@ class PanelScope:
                 "activa": bool(r["activa"]),
                 "tipo": TIPOS.get(r["tipo"], r["tipo"]),
                 "patron": r["patron"],
+                # Bases viejas: la columna aparece sola al conectar; por las dudas, sin dato
+                "bounty": TEXTOS_BOUNTY.get(r["bounty"] if "bounty" in r.keys() else None, "no data"),
                 # Por si alguien la guardó a mano mal escrita: no se usa
                 "aviso": "" if scope.parsear_patron(r["patron"]) else "not understood: ignored",
             }
@@ -210,10 +230,13 @@ class PanelScope:
 
         con = db.conectar()
         try:
-            n_inc, n_exc = scope.importar_patrones(con, resultado.incluir, resultado.excluir)
+            n_inc, n_exc = scope.importar_patrones(con, resultado.incluir, resultado.excluir,
+                                                   resultado.bounty)
+            db.guardar_fuera_scope(con, resultado.fuera_para_guardar())
         finally:
             con.close()
         self.mostrar()
+        self.mostrar_fuera()
 
         sin_bounty = [a.identificador for a in resultado.web if a.enviable and not a.recompensa]
         with self.caja_csv:
@@ -224,28 +247,43 @@ class PanelScope:
             if sin_bounty:
                 ui.label(f"In scope but NOT eligible for bounty: {', '.join(sin_bounty)}").classes(
                     "text-sm text-amber-800")
-            if resultado.fuera:
-                ui.label("Outside mirador's reach (not added to Scope, not used by the proxy)").classes(
-                    "text-sm font-bold")
-                ui.table(
-                    columns=[
-                        {"name": "identificador", "label": "Identifier", "field": "identificador",
-                         "align": "left", "classes": "font-mono"},
-                        {"name": "tipo", "label": "Asset type", "field": "tipo", "align": "left"},
-                        {"name": "enviable", "label": "Eligible for submission", "field": "enviable", "align": "left"},
-                        {"name": "recompensa", "label": "Eligible for bounty", "field": "recompensa", "align": "left"},
-                        {"name": "motivo", "label": "Why", "field": "motivo", "align": "left"},
-                    ],
-                    rows=[
-                        {"identificador": a.identificador, "tipo": a.tipo,
-                         "enviable": "yes" if a.enviable else "no",
-                         "recompensa": "yes" if a.recompensa else "no", "motivo": a.motivo}
-                        for a in resultado.fuera
-                    ],
-                    pagination=0,
-                ).classes("w-full").props("dense flat bordered")
         ui.notify(f"Imported {n_inc} include and {n_exc} exclude rules from '{nombre}'",
                   type="positive" if (n_inc or n_exc) else "info")
+
+    def mostrar_fuera(self):
+        """Dibuja el cuadro "Outside mirador's reach" con lo guardado en la base."""
+        con = db.conectar()
+        try:
+            filas = db.fuera_scope(con)
+        finally:
+            con.close()
+        self.caja_fuera.clear()
+        if not filas:
+            return
+        with self.caja_fuera:
+            with ui.row().classes("w-full items-center"):
+                ui.label("Outside mirador's reach (not added to Scope, not used by the proxy)").classes(
+                    "text-sm font-bold")
+                ui.space()
+                ui.button("Clear", icon="delete_outline", on_click=self.limpiar_fuera).props("flat dense")
+            ui.table(
+                columns=COLUMNAS_FUERA,
+                rows=[
+                    {"identificador": f["identificador"], "tipo": f["tipo"],
+                     "enviable": "yes" if f["enviable"] else "no",
+                     "recompensa": "yes" if f["recompensa"] else "no", "motivo": f["motivo"]}
+                    for f in filas
+                ],
+                pagination=0,
+            ).classes("w-full").props("dense flat bordered")
+
+    def limpiar_fuera(self):
+        con = db.conectar()
+        try:
+            db.borrar_fuera_scope(con)
+        finally:
+            con.close()
+        self.mostrar_fuera()
 
     def probar(self):
         url = (self.prueba.value or "").strip()

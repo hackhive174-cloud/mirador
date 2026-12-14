@@ -1,6 +1,7 @@
 # Tests de importar el scope desde el CSV de HackerOne (sin red ni pantalla).
 #   .\.venv-interfaz\Scripts\python.exe -m unittest tests.test_scope_csv -v
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -102,6 +103,83 @@ class TestImportarALaBase(unittest.TestCase):
             self.assertFalse(scope.en_scope("https://x.app.otro-ejemplo.com/", preparadas))  # host exacto
             self.assertFalse(scope.en_scope("http://10.0.0.5/", preparadas))  # el CIDR no entró
             con.close()
+
+
+class TestPersistencia(unittest.TestCase):
+    """Bounty por regla y cuadro "Outside mirador's reach" guardados en la base (CSV-4/5)."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.ruta = Path(self.dir.name) / "p.db"
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def importar(self, con):
+        r = scope_csv.parsear_csv(EJEMPLO.read_text(encoding="utf-8"))
+        scope.importar_patrones(con, r.incluir, r.excluir, r.bounty)
+        db.guardar_fuera_scope(con, r.fuera_para_guardar())
+
+    def bounty_de(self, con):
+        return {f["patron"]: f["bounty"] for f in db.reglas_scope(con)}
+
+    def test_bounty_se_guarda_y_manual_queda_sin_dato(self):
+        con = db.conectar(self.ruta)
+        db.agregar_regla_scope(con, "incluir", "manual.com")
+        self.importar(con)
+        con.close()
+        con = db.conectar(self.ruta)  # "reabrir mirador"
+        self.assertEqual(self.bounty_de(con), {
+            "manual.com": None, "*.ejemplo.com": 1, "*.pagos-ejemplo.com": 0, "app.otro-ejemplo.com": 1,
+        })
+        con.close()
+
+    def test_regla_manual_existente_recibe_el_dato(self):
+        con = db.conectar(self.ruta)
+        db.agregar_regla_scope(con, "incluir", "*.pagos-ejemplo.com")  # a mano: sin dato
+        self.assertIsNone(self.bounty_de(con)["*.pagos-ejemplo.com"])
+        self.importar(con)
+        self.assertEqual(self.bounty_de(con)["*.pagos-ejemplo.com"], 0)
+        self.assertEqual(len(db.reglas_scope(con)), 3)  # no se duplicó
+        con.close()
+
+    def test_excluir_no_lleva_bounty(self):
+        con = db.conectar(self.ruta)
+        r = scope_csv.parsear_csv(CABEZA + "admin.a.com,URL,false,true\n")
+        scope.importar_patrones(con, r.incluir, r.excluir, r.bounty)
+        self.assertIsNone(db.reglas_scope(con)[0]["bounty"])
+        con.close()
+
+    def test_fuera_de_alcance_sobrevive_y_no_se_duplica(self):
+        con = db.conectar(self.ruta)
+        self.importar(con)
+        con.close()
+        con = db.conectar(self.ruta)
+        self.importar(con)  # importar otra vez no duplica
+        filas = db.fuera_scope(con)
+        self.assertEqual([(f["identificador"], f["tipo"]) for f in filas],
+                         [("10.0.0.0/24", "CIDR"), ("https://github.com/ejemplo/app", "SOURCE_CODE")])
+        self.assertEqual((filas[0]["enviable"], filas[0]["recompensa"]), (1, 0))
+        self.assertEqual(filas[1]["motivo"], "not a web asset")
+        db.borrar_fuera_scope(con)
+        self.assertEqual(db.fuera_scope(con), [])
+        con.close()
+
+    def test_base_vieja_sin_campos_nuevos_carga_igual(self):
+        # Base creada por una versión anterior: scope_reglas sin "bounty" y sin tabla scope_fuera
+        vieja = sqlite3.connect(self.ruta)
+        vieja.execute("CREATE TABLE scope_reglas (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                      " tipo TEXT NOT NULL, patron TEXT NOT NULL, activa INTEGER NOT NULL DEFAULT 1)")
+        vieja.execute("INSERT INTO scope_reglas (tipo, patron) VALUES ('incluir', '*.vieja.com')")
+        vieja.commit()
+        vieja.close()
+        con = db.conectar(self.ruta)
+        self.assertEqual(self.bounty_de(con), {"*.vieja.com": None})
+        self.assertEqual(db.fuera_scope(con), [])
+        self.importar(con)  # y el import funciona encima
+        self.assertEqual(self.bounty_de(con)["*.ejemplo.com"], 1)
+        self.assertTrue(scope.en_scope("https://x.vieja.com/", scope.cargar(con)))
+        con.close()
 
 
 if __name__ == "__main__":

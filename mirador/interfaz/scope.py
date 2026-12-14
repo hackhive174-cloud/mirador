@@ -157,15 +157,22 @@ def resumen(preparadas):
     return f"{len(incluir)} include · {len(excluir)} exclude"
 
 
-def importar_patrones(con, incluir, excluir):
+def importar_patrones(con, incluir, excluir, bounty=None):
     """Agrega reglas de scope desde una importación (HackerOne / asistente), sin duplicar
-    las que ya estén. Devuelve (cuántas de incluir, cuántas de excluir) se agregaron."""
+    las que ya estén. Devuelve (cuántas de incluir, cuántas de excluir) se agregaron.
+    bounty (opcional): {patrón de incluir: True/False} con eligible_for_bounty del CSV.
+    Si la regla ya existía (ej: cargada a mano), se le completa el dato de bounty."""
+    bounty = bounty or {}
     existentes = {(r["tipo"], r["patron"]) for r in db.reglas_scope(con)}
     agregadas = {"incluir": 0, "excluir": 0}
     for tipo, lista in (("incluir", incluir), ("excluir", excluir)):
         for patron in dict.fromkeys(lista):  # sin repetir dentro de la misma lista
-            if (tipo, patron) not in existentes and parsear_patron(patron):
-                db.agregar_regla_scope(con, tipo, patron)
+            dato = bounty.get(patron) if tipo == "incluir" else None
+            if (tipo, patron) in existentes:
+                if dato is not None:
+                    db.marcar_bounty_scope(con, tipo, patron, dato)
+            elif parsear_patron(patron):
+                db.agregar_regla_scope(con, tipo, patron, dato)
                 agregadas[tipo] += 1
     return agregadas["incluir"], agregadas["excluir"]
 

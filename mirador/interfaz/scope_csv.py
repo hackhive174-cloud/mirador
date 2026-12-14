@@ -41,6 +41,20 @@ class ResultadoCsv:
     web: list = field(default_factory=list)           # Asset que sí entraron (para el resumen)
     fuera: list = field(default_factory=list)         # Asset fuera del alcance de mirador
 
+    @property
+    def bounty(self) -> dict:
+        """{patrón de incluir: eligible_for_bounty}. Si un patrón se repite, gana 'paga'."""
+        salida = {}
+        for a in self.web:
+            if a.enviable:
+                salida[a.identificador] = salida.get(a.identificador, False) or a.recompensa
+        return salida
+
+    def fuera_para_guardar(self) -> list:
+        """Los assets fuera de alcance como dicts, listos para db.guardar_fuera_scope."""
+        return [{"identificador": a.identificador, "tipo": a.tipo, "enviable": a.enviable,
+                 "recompensa": a.recompensa, "motivo": a.motivo} for a in self.fuera]
+
 
 def _booleano(valor):
     return (valor or "").strip().lower() in VERDADERO

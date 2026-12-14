@@ -1600,7 +1600,7 @@ https://github.com/ejemplo/app,SOURCE_CODE,,true,true,,,,critical,,2026-01-01 00
 ```powershell
 .\.venv-interfaz\Scripts\python.exe -m unittest tests.test_scope_csv -v
 ```
-- [ ] `Ran 13 tests` y `OK`.
+- [ ] `Ran 18 tests` y `OK`.
 
 **Prueba B: importar el CSV de ejemplo**
 - [ ] Abrí `mirador.bat` → pestaña **Scope**. Anotá qué reglas tenías (o agregá a mano una
@@ -1644,12 +1644,75 @@ e importar `panel_scope.py`. **No** hice click en la interfaz real: las pruebas 
   hacer host exacto de un `*`.
 - **CSV-3. Comodines de TLD** (`*.ejemplo.*`) mirador no los entiende: van al cuadro de "fuera de
   alcance" con el motivo `pattern not supported`. Cargalos a mano por TLD si te importan.
-- **CSV-4. El cuadro "Outside mirador's reach" no se guarda**: muestra el último import, y si
-  recargás la página desaparece. Lo que entra al Scope sí queda en la base.
-- **CSV-5. `eligible_for_bounty` no se guarda en la regla** (la tabla de scope no tiene esa
-  columna): solo se muestra al importar (línea ámbar y columna del cuadro).
+- **CSV-4. ~~El cuadro "Outside mirador's reach" no se guarda~~ → resuelto** (ver "Scope — bounty y
+  cuadro fuera de alcance persistentes" abajo).
+- **CSV-5. ~~`eligible_for_bounty` no se guarda en la regla~~ → resuelto** (columna **Bounty**).
 - **CSV-6. El puerto y la ruta de un `URL` se descartan** (pediste host exacto). Si un programa
   limita a `/api`, agregá la regla con ruta a mano.
+
+---
+
+## Scope — bounty y cuadro "fuera de alcance" persistentes (cierra CSV-4 y CSV-5)
+
+**Qué cambió** (solo interfaz + `guardado/db.py`; el motor no usa el Scope y no se toca)
+
+- El Scope se guarda donde siempre: **SQLite** (`datos/mirador.db`), y se lee al abrir la pestaña.
+  Lo nuevo usa lo mismo:
+  - Columna nueva **`bounty`** en `scope_reglas`: `1` = paga, `0` = no paga, `NULL` = sin dato.
+  - Tabla nueva **`scope_fuera`** con los assets fuera del alcance de mirador (identifier, tipo,
+    eligible_for_submission, eligible_for_bounty, motivo).
+- Pestaña **Scope**: columna **Bounty** con `Pays` / `No bounty` / `no data`.
+  - Las reglas cargadas a mano (y las de antes de este cambio) quedan `no data`.
+  - Si una regla manual coincide con una del CSV, el import le **completa** el dato (no la duplica).
+  - Las reglas **Exclude** no llevan dato de bounty (no tiene sentido): quedan `no data`.
+- El cuadro **Outside mirador's reach** se arma desde la base: aparece al abrir mirador con lo que
+  había. Importar otra vez el mismo CSV **actualiza** las filas, no las duplica. Botón **Clear**
+  para vaciarlo.
+- **Bases viejas:** al conectar se agregan solas la columna y la tabla (mismo `_agregar_columna` /
+  `CREATE TABLE IF NOT EXISTS` de siempre). Lo verifiqué con una **copia** de tu `datos/mirador.db`
+  (la original no se tocó): tu regla quedó `no data`, sin errores.
+
+**Prueba A: tests**
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_scope_csv tests.test_scope tests.test_integracion -v
+```
+- [ ] Todo `OK` (`test_scope_csv`: 18 tests, incluida una base "vieja" sin los campos nuevos).
+
+**Prueba B: importar, cerrar, reabrir**
+- [ ] (Opcional, por seguridad) backup de la base como siempre antes de probar.
+- [ ] `mirador.bat` → **Scope**. Agregá a mano una **Include** `manual.com` → columna **Bounty** = `no data`.
+- [ ] **Import CSV** → `tests\ejemplo_scope_h1.csv`. En la tabla:
+  - `*.ejemplo.com` → `Pays`
+  - `*.pagos-ejemplo.com` → `No bounty`
+  - `app.otro-ejemplo.com` → `Pays`
+  - `manual.com` → sigue `no data`
+- [ ] Debajo: cuadro **Outside mirador's reach** con `10.0.0.0/24` (CIDR) y
+      `https://github.com/ejemplo/app` (SOURCE_CODE).
+- [ ] **Cerrá mirador del todo** (la ventana de la interfaz y la del motor) y volvé a abrir `mirador.bat`.
+- [ ] **Scope**: (a) la columna **Bounty** sigue igual que arriba; (b) el cuadro
+      **Outside mirador's reach** sigue ahí con el CIDR y el source code. (El mensaje verde
+      "Imported from..." no vuelve: era solo del momento del import.)
+
+**Prueba C: sin duplicados y Clear**
+- [ ] **Import CSV** otra vez con el mismo archivo: la tabla y el cuadro siguen con las mismas filas.
+- [ ] **Clear** en el cuadro → desaparece. Reabrí mirador → sigue sin aparecer. Las reglas de
+      Scope no se tocaron.
+
+**Prueba D: lo que ya andaba**
+- [ ] Alta manual con **Add** sigue andando (`no data`).
+- [ ] **Import list** e **Import from assistant** siguen andando (sus reglas quedan `no data`).
+- [ ] El probador de URL: `https://api.pagos-ejemplo.com/x` → **IN scope**.
+
+**Lo que probé yo:** tests (324 de interfaz y 38 de motor, todos OK) y la migración sobre una
+copia de tu base real. **No** hice click en la interfaz: B–D quedan para vos.
+
+**Dudas de esta fase**
+- **CSV-7. El cuadro acumula entre programas:** si importás el CSV de otro programa, sus assets no
+  web se suman a los del anterior. Usá **Clear** antes si querés ver solo uno. (No guardo de qué
+  programa vino cada fila: el CSV de HackerOne no trae el nombre del programa.)
+- **CSV-8. Si en el CSV el mismo patrón aparece dos veces con distinto bounty**, gana `Pays`.
+- **CSV-9. Borrar una regla de Scope no toca el cuadro** (son cosas separadas), y **Clear** no
+  toca las reglas.
 
 ---
 

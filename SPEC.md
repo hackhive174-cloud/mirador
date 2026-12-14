@@ -65,7 +65,8 @@ lo que ya anda; lo que toca el motor se explica antes; código simple y comentad
 - **Sitemap** — árbol de rutas por host con lo capturado; respeta "Solo scope".
 - **Scope** — reglas explícitas de incluir/excluir con regex; aviso al enviar fuera de scope
   desde Repeater/Intruder. **Import CSV** del scope de HackerOne (WILDCARD/URL/DOMAIN → reglas;
-  CIDR, IP, código fuente y apps móviles → cuadro "Outside mirador's reach").
+  CIDR, IP, código fuente y apps móviles → cuadro "Outside mirador's reach", guardado en la base).
+  Columna **Bounty** por regla (Pays / No bounty / no data).
 
 ### Repeater
 - Editar y reenviar peticiones (método, URL, headers, body). Tiempos. Historial de envíos.

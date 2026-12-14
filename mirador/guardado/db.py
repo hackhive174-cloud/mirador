@@ -51,6 +51,23 @@ CREATE TABLE IF NOT EXISTS scope_reglas (
 )
 """
 
+# Assets del CSV de HackerOne que NO son web (CIDR, IP, código fuente, apps...): no van
+# al Scope ni al proxy, pero se guardan para seguir viéndolos en la pestaña Scope.
+# enviable / recompensa: eligible_for_submission / eligible_for_bounty (1 o 0).
+# UNIQUE(identificador, tipo): importar de nuevo actualiza la fila en vez de duplicarla.
+ESQUEMA_SCOPE_FUERA = """
+CREATE TABLE IF NOT EXISTS scope_fuera (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    identificador  TEXT NOT NULL,
+    tipo           TEXT NOT NULL,
+    enviable       INTEGER NOT NULL DEFAULT 0,
+    recompensa     INTEGER NOT NULL DEFAULT 0,
+    motivo         TEXT NOT NULL DEFAULT '',
+    fecha          TEXT NOT NULL,
+    UNIQUE(identificador, tipo)
+)
+"""
+
 # Clave del interruptor "Interceptar" en la tabla "ajustes"
 CLAVE_INTERCEPTAR = "interceptar"
 
@@ -113,6 +130,7 @@ def conectar(ruta=RUTA_DB) -> sqlite3.Connection:
     con.execute(ESQUEMA_AJUSTES)
     con.execute(ESQUEMA_REGLAS)
     con.execute(ESQUEMA_SCOPE)
+    con.execute(ESQUEMA_SCOPE_FUERA)
     con.execute(ESQUEMA_HALLAZGOS)
     _agregar_columna(con, "origen", "TEXT NOT NULL DEFAULT 'proxy'")
     _agregar_columna(con, "marcada", "INTEGER NOT NULL DEFAULT 0")
@@ -133,6 +151,9 @@ def conectar(ruta=RUTA_DB) -> sqlite3.Connection:
     _agregar_columna(con, "prueba_detalle", "TEXT NOT NULL DEFAULT ''", tabla="hallazgos")
     # Match & Replace como Burp: orden (botones Up/Down) y comentario por regla.
     # Las reglas viejas tienen orden 0: se ordenan por id, como antes.
+    # eligible_for_bounty de la regla (import CSV de HackerOne): 1 paga, 0 no paga,
+    # NULL sin dato (reglas manuales y las de bases viejas)
+    _agregar_columna(con, "bounty", "INTEGER", tabla="scope_reglas")
     _agregar_columna(con, "orden", "INTEGER NOT NULL DEFAULT 0", tabla="reglas")
     _agregar_columna(con, "comentario", "TEXT NOT NULL DEFAULT ''", tabla="reglas")
     con.commit()
@@ -309,8 +330,42 @@ def reglas_scope(con, solo_activas=False) -> list:
     return con.execute(f"SELECT * FROM scope_reglas {donde} ORDER BY tipo, id").fetchall()
 
 
-def agregar_regla_scope(con, tipo, patron) -> None:
-    con.execute("INSERT INTO scope_reglas (tipo, patron) VALUES (?, ?)", (tipo, patron))
+def agregar_regla_scope(con, tipo, patron, bounty=None) -> None:
+    """bounty: True/False si se sabe (import CSV), None = sin dato (alta manual)."""
+    valor = None if bounty is None else int(bool(bounty))
+    con.execute("INSERT INTO scope_reglas (tipo, patron, bounty) VALUES (?, ?, ?)", (tipo, patron, valor))
+    con.commit()
+
+
+def marcar_bounty_scope(con, tipo, patron, bounty) -> None:
+    """Pone el dato de bounty a una regla que ya existe (ej: la cargaste a mano y después
+    importaste el CSV que la trae)."""
+    con.execute("UPDATE scope_reglas SET bounty = ? WHERE tipo = ? AND patron = ?",
+                (int(bool(bounty)), tipo, patron))
+    con.commit()
+
+
+def guardar_fuera_scope(con, assets) -> None:
+    """Guarda (o actualiza) los assets fuera del alcance de mirador. Cada asset es un dict
+    con identificador, tipo, enviable, recompensa y motivo."""
+    ahora = datetime.now().isoformat(timespec="seconds")
+    con.executemany(
+        "INSERT INTO scope_fuera (identificador, tipo, enviable, recompensa, motivo, fecha)"
+        " VALUES (:identificador, :tipo, :enviable, :recompensa, :motivo, :fecha)"
+        " ON CONFLICT(identificador, tipo) DO UPDATE SET enviable = excluded.enviable,"
+        " recompensa = excluded.recompensa, motivo = excluded.motivo, fecha = excluded.fecha",
+        [{**a, "enviable": int(bool(a["enviable"])), "recompensa": int(bool(a["recompensa"])),
+          "fecha": ahora} for a in assets],
+    )
+    con.commit()
+
+
+def fuera_scope(con) -> list:
+    return con.execute("SELECT * FROM scope_fuera ORDER BY tipo, identificador").fetchall()
+
+
+def borrar_fuera_scope(con) -> None:
+    con.execute("DELETE FROM scope_fuera")
     con.commit()
 
 
