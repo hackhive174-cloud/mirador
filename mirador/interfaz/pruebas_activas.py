@@ -121,6 +121,37 @@ def _preparar_open_redirect(metodo, url, headers, body):
     return None
 
 
+# ---------- Re-chequeo de señales pasivas (headers, banners, form sin token) ----------
+# No inyecta nada: vuelve a pedir la MISMA URL por GET (con la misma sesión) y corre el
+# mismo detector del escáner sobre la respuesta nueva. Confirmado = la señal sigue ahí
+# (no era algo de una sola respuesta, ej. una página de error o un caché viejo).
+
+# Headers del body original que no tienen sentido en un GET sin body
+HEADERS_SIN_BODY = {"content-type", "content-length"}
+NOTA_RECHEQUEO = "a GET to the same URL (re-check, nothing injected)"
+
+
+def _rechequeo(clase, detector):
+    """Arma la función 'preparar' de un re-chequeo para una clase del escáner pasivo.
+    Solo si la petición original fue GET: así repetirla no cambia nada en el servidor."""
+    def preparar(metodo, url, headers, body):
+        if metodo != "GET":
+            return None
+        hs = [(n, v) for n, v in headers if (n or "").lower() not in HEADERS_SIN_BODY]
+
+        def confirmar(status, resp_headers, cuerpo=""):
+            pet = {"metodo": "GET", "url": url, "req_headers": [list(h) for h in hs],
+                   "req_body": None, "status": status,
+                   "resp_headers": [list(h) for h in resp_headers], "resp_body": cuerpo}
+            for h in detector(pet):
+                if h["clase"] == clase:
+                    return True, h["evidencia"]
+            return False, f"HTTP {status}: no longer present"
+
+        return Prueba(clase, "GET", url, hs, "", NOTA_RECHEQUEO, confirmar)
+    return preparar
+
+
 # ---------- Evaluar el resultado del envío ----------
 
 # Resultados posibles (se guardan en hallazgos.prueba) y cómo se muestran en la UI
@@ -143,6 +174,12 @@ def evaluar(prueba, respuesta: dict):
 # Clase de hallazgo -> función que arma su prueba activa. Solo técnicas no destructivas.
 PRUEBAS = {
     "open-redirect-candidate": _preparar_open_redirect,
+    # Re-chequeos de las señales pasivas (fase "chequeos pasivos")
+    "clickjacking": _rechequeo("clickjacking", escaner._headers_seguridad),
+    "missing-hsts": _rechequeo("missing-hsts", escaner._headers_seguridad),
+    "missing-csp": _rechequeo("missing-csp", escaner._headers_seguridad),
+    "tech-banner": _rechequeo("tech-banner", escaner._banners),
+    "csrf-form": _rechequeo("csrf-form", escaner._form_sin_token),
 }
 
 

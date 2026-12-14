@@ -16,7 +16,8 @@
 
 import json
 import re
-from urllib.parse import parse_qsl, urlsplit
+from html.parser import HTMLParser
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from mirador.guardado import db
 from mirador.interfaz import revisar
@@ -436,16 +437,174 @@ def _cookie_flags(pet) -> list:
                   if marca not in bajo]
         if faltan:
             hits.append(f"{nombre} (no {', '.join(faltan)})")
+    url = _campo(pet, "url", "")
+    salida = []
+    if hits:
+        salida.append({
+            "clase": "cookie-flags",
+            "severidad": "info",
+            "nombre": "Cookie without HttpOnly/Secure flag",
+            "evidencia": "; ".join(hits[:4]),
+            "firma": f"{host_de(url)} cookie-flags",  # uno por host
+        })
+    # SameSite va como hallazgo aparte (el de arriba ya existía con ese nombre)
+    sin_samesite = [crudo.split("=", 1)[0].strip() for crudo in _resp_headers_todos(pet, "set-cookie")
+                    if crudo.split("=", 1)[0].strip() and "samesite" not in crudo.lower()]
+    if sin_samesite:
+        salida.append({
+            "clase": "cookie-samesite",
+            "severidad": "info",
+            "nombre": "Cookie without SameSite attribute",
+            "evidencia": ", ".join(sin_samesite[:6]),
+            "firma": f"{host_de(url)} cookie-samesite",  # uno por host
+        })
+    return salida
+
+
+# ---------- Headers de seguridad (clickjacking, HSTS, CSP) ----------
+# Solo en respuestas HTML 2xx: son las páginas que se pueden enmarcar / donde la CSP importa.
+# Una señal por host (la política de headers suele ser del sitio entero).
+
+def _html_ok(pet) -> bool:
+    status = _campo(pet, "status", 0) or 0
+    return 200 <= status < 300 and "html" in _resp_header(pet, "content-type").lower()
+
+
+def _headers_seguridad(pet) -> list:
+    if not _html_ok(pet):
+        return []
+    url = _campo(pet, "url", "")
+    host = host_de(url)
+    ruta = urlsplit(url).path or "/"
+    csp = _resp_header(pet, "content-security-policy").strip()
+    salida = []
+    if not _resp_header(pet, "x-frame-options").strip() and "frame-ancestors" not in csp.lower():
+        salida.append({
+            "clase": "clickjacking",
+            "severidad": "low",
+            "nombre": "Missing anti-clickjacking header (X-Frame-Options / CSP frame-ancestors)",
+            "evidencia": f"{ruta}: no X-Frame-Options and no CSP frame-ancestors",
+            "firma": f"{host} clickjacking",
+        })
+    if urlsplit(url).scheme == "https" and not _resp_header(pet, "strict-transport-security").strip():
+        salida.append({
+            "clase": "missing-hsts",
+            "severidad": "info",
+            "nombre": "Missing Strict-Transport-Security (HSTS)",
+            "evidencia": f"{ruta}: HTTPS response without Strict-Transport-Security",
+            "firma": f"{host} hsts",
+        })
+    if not csp:
+        solo_reporte = bool(_resp_header(pet, "content-security-policy-report-only").strip())
+        salida.append({
+            "clase": "missing-csp",
+            "severidad": "info",
+            "nombre": "Missing Content-Security-Policy",
+            "evidencia": f"{ruta}: no Content-Security-Policy"
+                         + (" (only Report-Only, which does not block)" if solo_reporte else ""),
+            "firma": f"{host} csp",
+        })
+    return salida
+
+
+# ---------- Banners de tecnología (Server, X-Powered-By...) ----------
+
+# Headers que delatan tecnología/versión. Server solo cuenta si trae versión
+# ("nginx" pelado no dice mucho; "nginx/1.18.0" sí: se puede buscar CVEs).
+HEADERS_BANNER = ("X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version", "X-Generator")
+RE_VERSION = re.compile(r"\d+\.\d+")
+
+
+def _banners(pet) -> list:
+    hits = []
+    server = _resp_header(pet, "server").strip()
+    if server and RE_VERSION.search(server):
+        hits.append(f"Server: {server}")
+    for nombre in HEADERS_BANNER:
+        valor = _resp_header(pet, nombre).strip()
+        if valor:
+            hits.append(f"{nombre}: {valor}")
     if not hits:
         return []
     url = _campo(pet, "url", "")
     return [{
-        "clase": "cookie-flags",
+        "clase": "tech-banner",
         "severidad": "info",
-        "nombre": "Cookie without HttpOnly/Secure flag",
-        "evidencia": "; ".join(hits[:4]),
-        "firma": f"{host_de(url)} cookie-flags",  # uno por host
+        "nombre": "Technology banner disclosed (Server / X-Powered-By)",
+        "evidencia": "; ".join(hits),
+        "firma": f"{host_de(url)} banner",  # uno por host
     }]
+
+
+# ---------- Formularios POST sin token CSRF (en el HTML de la respuesta) ----------
+
+class _LectorFormularios(HTMLParser):
+    """Junta los <form> del HTML con su method, action y los nombres de sus campos.
+    También mira si la página trae un <meta name="csrf-token"> (Rails, Laravel...): en ese
+    caso el token lo pone JS y el form "pelado" no es señal."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.formularios = []
+        self.meta_token = False
+        self._actual = None
+
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if tag == "form":
+            self._actual = {"method": a.get("method", "get").lower(), "action": a.get("action", ""),
+                            "campos": []}
+            self.formularios.append(self._actual)
+        elif tag in ("input", "button", "select", "textarea") and self._actual is not None:
+            if a.get("name"):
+                self._actual["campos"].append(a["name"])
+        elif tag == "meta" and _parece_token(a.get("name", "")):
+            self.meta_token = True
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self._actual = None
+
+
+def _parece_token(nombre) -> bool:
+    n = (nombre or "").lower()
+    return n in NOMBRES_TOKEN_CSRF or "csrf" in n or "xsrf" in n
+
+
+def _form_sin_token(pet) -> list:
+    """Un <form method=post> en una página vista CON sesión (la request llevó Cookie) que no
+    tiene ningún campo con pinta de token anti-CSRF. Complementa a _csrf (que mira la request
+    al enviarse): este avisa apenas ves la página, aunque todavía no mandaste el form."""
+    if not _html_ok(pet) or not _header(_headers(pet), "cookie"):
+        return []
+    cuerpo = _campo(pet, "resp_body")
+    if isinstance(cuerpo, (bytes, bytearray)):
+        cuerpo = cuerpo.decode("utf-8", "replace")
+    if not cuerpo or "<form" not in cuerpo.lower():
+        return []
+    lector = _LectorFormularios()
+    try:
+        lector.feed(cuerpo)
+    except Exception:  # HTML muy roto: mejor no decir nada que inventar
+        return []
+    if lector.meta_token:
+        return []
+    url = _campo(pet, "url", "")
+    salida = []
+    for form in lector.formularios:
+        if form["method"] != "post" or any(_parece_token(c) for c in form["campos"]):
+            continue
+        destino = urljoin(url, form["action"]) if form["action"] else url
+        salida.append({
+            "clase": "csrf-form",
+            "severidad": "low",
+            "nombre": "POST form without CSRF token",
+            "evidencia": f"form action={urlsplit(destino).path or '/'} fields: "
+                         + (", ".join(form["campos"][:8]) or "(none)"),
+            "firma": f"{host_de(destino)} {plantilla_ruta(destino)} csrf-form",  # uno por destino
+        })
+        break  # uno por página alcanza (un hallazgo por (clase, nombre) por petición)
+    return salida
 
 
 # Los detectores que miran la respuesta y/o la request. Se suman de a uno.
@@ -458,6 +617,9 @@ DETECTORES = [
     _mass_assignment,
     _open_redirect,
     _cookie_flags,
+    _headers_seguridad,
+    _banners,
+    _form_sin_token,
 ]
 
 

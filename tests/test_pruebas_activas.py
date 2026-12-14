@@ -4,7 +4,7 @@
 import asyncio
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlsplit
 
 from mirador.interfaz import http_crudo, pruebas_activas as pa
@@ -127,6 +127,45 @@ class TestEvaluar(unittest.TestCase):
         self.assertEqual(pa.evaluar(self.p, None)[0], "error")
 
 
+class TestRechequeo(unittest.TestCase):
+    HTML = [("Content-Type", "text/html; charset=utf-8")]
+
+    def test_solo_get_y_sin_headers_de_body(self):
+        self.assertIsNone(pa.preparar("clickjacking", "POST", "https://s.com/", [], "a=1"))
+        p = pa.preparar("clickjacking", "GET", "https://s.com/",
+                        [("Cookie", "s=1"), ("Content-Length", "3")])
+        self.assertEqual((p.metodo, p.url, p.body), ("GET", "https://s.com/", ""))
+        self.assertEqual(p.headers, [("Cookie", "s=1")])
+        self.assertEqual(p.nota, pa.NOTA_RECHEQUEO)
+
+    def test_clickjacking_sigue_o_no(self):
+        p = pa.preparar("clickjacking", "GET", "https://s.com/")
+        self.assertTrue(p.confirmar(200, self.HTML, "<p>hola</p>")[0])
+        self.assertFalse(p.confirmar(200, self.HTML + [("X-Frame-Options", "DENY")], "")[0])
+        self.assertFalse(p.confirmar(500, self.HTML, "")[0])  # no es una página 2xx
+
+    def test_hsts_csp_y_banner(self):
+        self.assertTrue(pa.preparar("missing-hsts", "GET", "https://s.com/").confirmar(200, self.HTML)[0])
+        self.assertFalse(pa.preparar("missing-hsts", "GET", "https://s.com/").confirmar(
+            200, self.HTML + [("Strict-Transport-Security", "max-age=31536000")])[0])
+        self.assertTrue(pa.preparar("missing-csp", "GET", "https://s.com/").confirmar(200, self.HTML)[0])
+        ok, ev = pa.preparar("tech-banner", "GET", "https://s.com/").confirmar(
+            200, [("Server", "nginx/1.18.0")])
+        self.assertTrue(ok)
+        self.assertIn("nginx/1.18.0", ev)
+
+    def test_form_sin_token_usa_la_cookie_original(self):
+        p = pa.preparar("csrf-form", "GET", "https://s.com/perfil", [("Cookie", "s=1")])
+        form = '<form method="post" action="/guardar"><input name="email"></form>'
+        self.assertTrue(p.confirmar(200, self.HTML, form)[0])
+        con_token = form.replace("<input", '<input type="hidden" name="csrf_token" value="x"><input')
+        self.assertFalse(p.confirmar(200, self.HTML, con_token)[0])
+
+    def test_clases_que_no_se_rechequean(self):
+        for clase in ("cookie-flags", "cookie-samesite", "csrf-candidate"):
+            self.assertFalse(pa.tiene_prueba(clase), clase)
+
+
 class TestPuntaAPunta(unittest.TestCase):
     """Manda la variante de verdad (http_crudo.enviar) a un servidor local de mentira,
     con una base temporal. Sin internet: todo en 127.0.0.1."""
@@ -139,7 +178,20 @@ class TestPuntaAPunta(unittest.TestCase):
         from mirador.guardado import db
 
         class Redirige(BaseHTTPRequestHandler):
+            # HTTP/1.1: el servidor no corta la conexión apenas responde (en Windows ese
+            # corte a veces llega antes que la respuesta y httpx da ReadError)
+            protocol_version = "HTTP/1.1"
+
             def do_GET(self):
+                # /pagina: HTML sin headers de seguridad (para el re-chequeo)
+                if self.path.startswith("/pagina"):
+                    cuerpo = b"<p>hola</p>"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(cuerpo)))
+                    self.end_headers()
+                    self.wfile.write(cuerpo)
+                    return
                 # /vuln redirige a lo que venga en next; /seguro siempre a /
                 query = dict(parse_qsl(urlsplit(self.path).query))
                 destino = query.get("next", "/") if self.path.startswith("/vuln") else "/"
@@ -151,7 +203,8 @@ class TestPuntaAPunta(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
-        self.servidor = HTTPServer(("127.0.0.1", 0), Redirige)
+        self.servidor = ThreadingHTTPServer(("127.0.0.1", 0), Redirige)
+        self.servidor.daemon_threads = True
         threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.servidor.server_port}"
         self.dir = tempfile.TemporaryDirectory()
@@ -181,6 +234,11 @@ class TestPuntaAPunta(unittest.TestCase):
         finally:
             con.close()
         self.assertEqual((fila["origen"], fila["status"]), ("scanner", 302))
+
+    def test_rechequeo_clickjacking_real(self):
+        p = pa.preparar("clickjacking", "GET", f"{self.base}/pagina")
+        respuesta = asyncio.run(http_crudo.enviar(p.texto, "scanner"))
+        self.assertEqual(pa.evaluar(p, respuesta)[0], "confirmado", respuesta.get("error"))
 
     def test_seguro_no_confirma(self):
         self.assertEqual(self.probar("/seguro")[0], "no-confirmado")

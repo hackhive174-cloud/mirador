@@ -1716,6 +1716,68 @@ copia de tu base real. **No** hice click en la interfaz: B–D quedan para vos.
 
 ---
 
+## Issues — chequeos pasivos de headers, cookies, banners y formularios
+
+**Qué cambió** (sin tocar el motor; solo `escaner.py`, `pruebas_activas.py` y tests)
+
+Detectores nuevos en `mirador/interfaz/escaner.py` (miran solo la respuesta que mirador ya vio;
+no mandan nada). Antes ya existían disclosure, IDOR, CSRF (request), reflected input,
+privilege, mass-assignment, open redirect y cookie-flags (HttpOnly/Secure): no se duplicaron.
+
+| Clase | Sev. | Cuándo salta | Firma (un aviso por...) |
+|---|---|---|---|
+| `clickjacking` | low | HTML 2xx sin `X-Frame-Options` **y** sin CSP `frame-ancestors` | host |
+| `missing-hsts` | info | HTML 2xx por **HTTPS** sin `Strict-Transport-Security` | host |
+| `missing-csp` | info | HTML 2xx sin `Content-Security-Policy` (avisa si solo hay Report-Only) | host |
+| `cookie-samesite` | info | `Set-Cookie` sin atributo `SameSite` | host |
+| `tech-banner` | info | `Server` **con versión** (`nginx/1.18.0`), `X-Powered-By`, `X-AspNet-Version`, `X-AspNetMvc-Version`, `X-Generator` | host |
+| `csrf-form` | low | página HTML vista **con sesión** (la request llevó Cookie) con un `<form method=post>` sin campo tipo token, y sin `<meta name="csrf-token">` | destino del form |
+
+Para bajar ruido: los headers de seguridad solo se miran en **HTML 2xx** (no en JSON, 404 ni
+redirecciones); `Server: cloudflare` sin versión no salta; un form GET no salta.
+
+**Test this** (mismo framework que el open redirect): en `clickjacking`, `missing-hsts`,
+`missing-csp`, `tech-banner` y `csrf-form` el botón vuelve a pedir **la misma URL por GET** (misma
+sesión, nada inyectado) y corre el mismo detector sobre la respuesta nueva:
+**Confirmed** = la señal sigue; **Not confirmed** = ya no está (era algo de una sola respuesta).
+Solo si la petición original fue GET (si no: "Nothing to test in this request").
+`cookie-flags` y `cookie-samesite` no tienen Test (la cookie puede no volver a setearse en
+otra respuesta y daría un "Not confirmed" engañoso): columna **Test** = `—`.
+
+**Prueba A: tests**
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_escaner tests.test_pruebas_activas -v
+```
+- [ ] Todo `OK` (incluye un re-chequeo real de clickjacking contra un servidor local).
+
+**Prueba B: con el objetivo local** (`mirador.bat` + objetivo, Scanner on)
+- [ ] Navegá por el Chrome de mirador a `http://127.0.0.1:5000/`. En **Issues** aparecen:
+      `Missing anti-clickjacking header...` (low), `Missing Content-Security-Policy` (info) y
+      `Technology banner disclosed` con `Server: Werkzeug/... Python/...` en la evidencia.
+- [ ] **No** aparece `Missing Strict-Transport-Security` (es HTTP).
+- [ ] Abrí el objetivo en HTTPS (`... -m objetivo --https` → `https://127.0.0.1:5443/`): ahora sí
+      aparece `Missing Strict-Transport-Security (HSTS)`.
+- [ ] Entrá a `http://127.0.0.1:5000/cookies`: `Cookie without SameSite attribute` con
+      `visitas` en la evidencia (las otras dos traen SameSite).
+- [ ] Con esas cookies ya puestas, entrá a `http://127.0.0.1:5000/login`: `POST form without
+      CSRF token` con `fields: usuario, clave`.
+- [ ] Clic en el de clickjacking → **Test this** (`Sends ONE request with a GET to the same URL
+      (re-check, nothing injected)`) → `Confirmed`. En el HTTP history: la petición con Source `scanner`.
+- [ ] Clic en el de SameSite: sin botón **Test this**, columna **Test** = `—`.
+
+**Lo que probé yo:** tests (los nuevos de detectores y de re-chequeo, más los de siempre). **No**
+hice click en la interfaz: B queda para vos.
+
+**Dudas**
+- **PAS-1. Un aviso por host** para headers/banners/SameSite: si una sola página del host tiene el
+  header bien y otra no, ves uno solo (el de la primera página sin header).
+- **PAS-2. `csrf-form` es "candidato":** si el sitio defiende con SameSite=Strict, con un header
+  que agrega JS o chequeando Origin, el form sin token igual puede estar protegido.
+- **PAS-3. Ya había un aviso `cookie-flags` (HttpOnly/Secure):** SameSite quedó como clase aparte,
+  `cookie-samesite`, para no cambiar el nombre del viejo (rompería el dedup de bases existentes).
+
+---
+
 ## Resumen: qué probar en cada fase
 
 Cada fase tiene su sección arriba con los pasos exactos. En orden:

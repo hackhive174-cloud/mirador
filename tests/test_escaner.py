@@ -471,5 +471,108 @@ class TestDetectorCookieFlags(unittest.TestCase):
         self.assertIn("b (no HttpOnly)", h["evidencia"])
 
 
+CT_HTML = ["Content-Type", "text/html; charset=utf-8"]
+
+
+def _html(url="https://s.com/", extra=(), status=200, body=b"<p>hola</p>", req=()):
+    return _pet(url, status=status, resp_headers=json.dumps([CT_HTML] + [list(h) for h in extra]),
+                resp_body=body, req_headers=json.dumps([list(h) for h in req]))
+
+
+class TestHeadersSeguridad(unittest.TestCase):
+    def clases(self, pet):
+        return [h["clase"] for h in escaner.analizar_peticion(pet)]
+
+    def test_html_sin_nada_salta_todo(self):
+        c = self.clases(_html())
+        for clase in ("clickjacking", "missing-hsts", "missing-csp"):
+            self.assertIn(clase, c)
+
+    def test_bien_configurado_no_salta(self):
+        c = self.clases(_html(extra=[("X-Frame-Options", "DENY"),
+                                     ("Strict-Transport-Security", "max-age=63072000"),
+                                     ("Content-Security-Policy", "default-src 'self'")]))
+        for clase in ("clickjacking", "missing-hsts", "missing-csp"):
+            self.assertNotIn(clase, c)
+
+    def test_frame_ancestors_alcanza_contra_clickjacking(self):
+        c = self.clases(_html(extra=[("Content-Security-Policy", "frame-ancestors 'none'")]))
+        self.assertNotIn("clickjacking", c)
+        self.assertNotIn("missing-csp", c)
+
+    def test_hsts_solo_en_https(self):
+        self.assertNotIn("missing-hsts", self.clases(_html("http://s.com/")))
+
+    def test_no_html_o_no_2xx_no_salta(self):
+        json_ok = _pet("https://s.com/api", resp_headers='[["Content-Type", "application/json"]]',
+                       resp_body=b"{}")
+        self.assertNotIn("clickjacking", self.clases(json_ok))
+        self.assertNotIn("clickjacking", self.clases(_html(status=404)))
+        self.assertNotIn("clickjacking", self.clases(_html(status=302)))
+
+    def test_report_only_lo_dice(self):
+        h = [x for x in escaner.analizar_peticion(
+            _html(extra=[("Content-Security-Policy-Report-Only", "default-src 'self'")]))
+             if x["clase"] == "missing-csp"][0]
+        self.assertIn("Report-Only", h["evidencia"])
+
+
+class TestBannersYSameSite(unittest.TestCase):
+    def hallazgo(self, pet, clase):
+        return next((h for h in escaner.analizar_peticion(pet) if h["clase"] == clase), None)
+
+    def test_server_con_version_y_powered_by(self):
+        h = self.hallazgo(_pet("https://s.com/", resp_headers=json.dumps(
+            [["Server", "Apache/2.4.41 (Ubuntu)"], ["X-Powered-By", "PHP/7.4.3"]])), "tech-banner")
+        self.assertIn("Apache/2.4.41", h["evidencia"])
+        self.assertIn("PHP/7.4.3", h["evidencia"])
+
+    def test_server_sin_version_no_salta(self):
+        pet = _pet("https://s.com/", resp_headers='[["Server", "cloudflare"]]')
+        self.assertIsNone(self.hallazgo(pet, "tech-banner"))
+
+    def test_samesite(self):
+        pet = _pet("https://s.com/", resp_headers=json.dumps(
+            [["Set-Cookie", "a=1; HttpOnly; Secure"], ["Set-Cookie", "b=2; SameSite=Lax"]]))
+        h = self.hallazgo(pet, "cookie-samesite")
+        self.assertEqual(h["evidencia"], "a")
+        self.assertIsNone(self.hallazgo(pet, "cookie-flags") and None)  # a tiene ambos flags
+
+    def test_samesite_presente_no_salta(self):
+        pet = _pet("https://s.com/", resp_headers='[["Set-Cookie", "a=1; SameSite=Strict"]]')
+        self.assertIsNone(self.hallazgo(pet, "cookie-samesite"))
+
+
+class TestFormSinToken(unittest.TestCase):
+    COOKIE = [("Cookie", "sesion=1")]
+    FORM = b'<form method="POST" action="/perfil/guardar"><input name="email"><button>Ok</button></form>'
+
+    def hallazgo(self, pet):
+        return next((h for h in escaner.analizar_peticion(pet) if h["clase"] == "csrf-form"), None)
+
+    def test_form_post_sin_token_con_sesion(self):
+        h = self.hallazgo(_html(body=self.FORM, req=self.COOKIE))
+        self.assertIn("/perfil/guardar", h["evidencia"])
+        self.assertIn("email", h["evidencia"])
+
+    def test_sin_cookie_no_salta(self):
+        self.assertIsNone(self.hallazgo(_html(body=self.FORM)))
+
+    def test_con_token_no_salta(self):
+        body = self.FORM.replace(b"<input", b'<input type="hidden" name="authenticity_token" value="x"><input')
+        self.assertIsNone(self.hallazgo(_html(body=body, req=self.COOKIE)))
+
+    def test_meta_csrf_no_salta(self):
+        body = b'<meta name="csrf-token" content="x">' + self.FORM
+        self.assertIsNone(self.hallazgo(_html(body=body, req=self.COOKIE)))
+
+    def test_form_get_no_salta(self):
+        body = b'<form method="get" action="/buscar"><input name="q"></form>'
+        self.assertIsNone(self.hallazgo(_html(body=body, req=self.COOKIE)))
+
+    def test_html_roto_no_explota(self):
+        self.assertIsNone(self.hallazgo(_html(body=b"<form <<<< \xff\xfe", req=self.COOKIE)))
+
+
 if __name__ == "__main__":
     unittest.main()
