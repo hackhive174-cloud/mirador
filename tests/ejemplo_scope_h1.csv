@@ -1,0 +1,6 @@
+identifier,asset_type,instruction,eligible_for_bounty,eligible_for_submission,availability_requirement,confidentiality_requirement,integrity_requirement,max_severity,system_tags,created_at,updated_at
+*.ejemplo.com,WILDCARD,,true,true,,,,critical,,2026-01-01 00:00:00 UTC,2026-01-01 00:00:00 UTC
+*.pagos-ejemplo.com,WILDCARD,,false,true,,,,critical,,2026-01-01 00:00:00 UTC,2026-01-01 00:00:00 UTC
+https://app.otro-ejemplo.com,URL,,true,true,,,,critical,,2026-01-01 00:00:00 UTC,2026-01-01 00:00:00 UTC
+10.0.0.0/24,CIDR,,false,true,,,,high,,2026-01-01 00:00:00 UTC,2026-01-01 00:00:00 UTC
+https://github.com/ejemplo/app,SOURCE_CODE,,true,true,,,,critical,,2026-01-01 00:00:00 UTC,2026-01-01 00:00:00 UTC

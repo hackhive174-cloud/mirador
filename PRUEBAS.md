@@ -1514,6 +1514,92 @@ Notas:
 
 ---
 
+## Scope — Importar CSV de HackerOne
+
+**Qué cambió** (solo interfaz; no toca el motor). La lógica pura está en
+`mirador/interfaz/scope_csv.py` (testeable); el botón y el cuadro, en `panel_scope.py`.
+
+- En **Scope**, al lado de **Add**, botón **Import CSV**: elegís el CSV que baja HackerOne
+  (página del programa → Scope → *Download CSV*).
+- Columnas que usa: `identifier`, `asset_type`, `eligible_for_submission`, `eligible_for_bounty`
+  (el resto se ignora; el orden y las mayúsculas no importan).
+- Mapeo:
+  - `WILDCARD` → regla `*.dominio` (si viene sin `*.`, se le agrega).
+  - `URL` / `DOMAIN` → host exacto (`https://app.x.com:443/login` → `app.x.com`).
+  - Todo lo demás (`CIDR`, `IP_ADDRESS`, `SOURCE_CODE`, `*_APP_ID`, `OTHER`...) → **no** entra al
+    Scope: se lista en el cuadro **Outside mirador's reach**.
+- `eligible_for_submission = true` → **Include**. `false` → **Exclude** (en HackerOne eso es lo
+  "out of scope"; ver duda CSV-1).
+- Las reglas importadas se suman a las que cargaste a mano; si ya existe la misma, no se duplica.
+- Si el CSV está vacío, roto o le falta una columna: mensaje rojo en la pestaña y **no se importa nada**.
+
+**CSV de ejemplo** (también está en `tests/ejemplo_scope_h1.csv`; 2 WILDCARD, 1 URL, 1 CIDR, 1 SOURCE_CODE):
+```csv
+identifier,asset_type,instruction,eligible_for_bounty,eligible_for_submission,availability_requirement,confidentiality_requirement,integrity_requirement,max_severity,system_tags,created_at,updated_at
+*.ejemplo.com,WILDCARD,,true,true,,,,critical,,2026-01-01 00:00:00 UTC,2026-01-01 00:00:00 UTC
+*.pagos-ejemplo.com,WILDCARD,,false,true,,,,critical,,2026-01-01 00:00:00 UTC,2026-01-01 00:00:00 UTC
+https://app.otro-ejemplo.com,URL,,true,true,,,,critical,,2026-01-01 00:00:00 UTC,2026-01-01 00:00:00 UTC
+10.0.0.0/24,CIDR,,false,true,,,,high,,2026-01-01 00:00:00 UTC,2026-01-01 00:00:00 UTC
+https://github.com/ejemplo/app,SOURCE_CODE,,true,true,,,,critical,,2026-01-01 00:00:00 UTC,2026-01-01 00:00:00 UTC
+```
+
+**Prueba A: tests automáticos**
+```powershell
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_scope_csv -v
+```
+- [ ] `Ran 13 tests` y `OK`.
+
+**Prueba B: importar el CSV de ejemplo**
+- [ ] Abrí `mirador.bat` → pestaña **Scope**. Anotá qué reglas tenías (o agregá a mano una
+      **Include** `*.ejemplo.com` para probar que no se duplica).
+- [ ] **Import CSV** → elegí `tests\ejemplo_scope_h1.csv`.
+- [ ] Aviso verde. Debajo de la tabla: `Imported from 'ejemplo_scope_h1.csv': N new include and 0 new
+      exclude rules (3 web assets in the file; duplicates skipped)` — N = 3, o 2 si ya tenías `*.ejemplo.com`.
+- [ ] En la tabla aparecen como **Include**: `*.ejemplo.com` (una sola vez), `*.pagos-ejemplo.com` y
+      `app.otro-ejemplo.com`. Tus reglas manuales siguen ahí.
+- [ ] Línea ámbar: `In scope but NOT eligible for bounty: *.pagos-ejemplo.com`.
+- [ ] Cuadro **Outside mirador's reach** con 2 filas: `10.0.0.0/24` (CIDR) y
+      `https://github.com/ejemplo/app` (SOURCE_CODE), motivo `not a web asset`.
+- [ ] No están en la tabla de reglas.
+
+**Prueba C: que el proxy los trate bien** (con el probador de URL de abajo)
+- [ ] `https://api.pagos-ejemplo.com/x` → **IN scope** (`included by: *.pagos-ejemplo.com`).
+- [ ] `https://app.otro-ejemplo.com/` → **IN scope**; `https://x.app.otro-ejemplo.com/` → **OUT**
+      (la URL es host exacto, sin subdominios).
+- [ ] `http://10.0.0.5/` → **OUT** (el CIDR no entró).
+
+**Prueba D: importar de nuevo (sin duplicados)**
+- [ ] **Import CSV** otra vez con el mismo archivo: `0 new include and 0 new exclude rules`,
+      la tabla no cambia.
+
+**Prueba E: errores claros**
+- [ ] Hacé un `.csv` con solo `identifier,asset_type` y una fila → mensaje rojo
+      `missing column(s) eligible_for_submission, eligible_for_bounty`. Las reglas no cambian.
+- [ ] Un archivo vacío → `The file is empty.`
+- [ ] Un `.txt` cualquiera renombrado a `.csv` → mensaje rojo de columnas faltantes, sin traceback
+      en la consola.
+
+**Lo que probé yo:** solo los tests (13 nuevos + los 211 de interfaz que ya estaban, 224 en verde)
+e importar `panel_scope.py`. **No** hice click en la interfaz real: las pruebas B–E quedan para vos.
+
+**Dudas de esta fase**
+- **CSV-1. `eligible_for_submission = false` lo cargo como Exclude.** Pediste que solo lo `true` quede
+  in-scope; en el CSV de HackerOne lo `false` es lo que el programa marca como fuera de scope, así
+  que lo puse como regla de excluir (igual que el import del asistente con `out_of_scope`). Si
+  preferís que lo `false` directamente no se cargue, es una línea en `scope_csv.py`.
+- **CSV-2. Si un `URL` trae `*.` (algunos programas lo hacen), lo dejo como comodín**: no se puede
+  hacer host exacto de un `*`.
+- **CSV-3. Comodines de TLD** (`*.ejemplo.*`) mirador no los entiende: van al cuadro de "fuera de
+  alcance" con el motivo `pattern not supported`. Cargalos a mano por TLD si te importan.
+- **CSV-4. El cuadro "Outside mirador's reach" no se guarda**: muestra el último import, y si
+  recargás la página desaparece. Lo que entra al Scope sí queda en la base.
+- **CSV-5. `eligible_for_bounty` no se guarda en la regla** (la tabla de scope no tiene esa
+  columna): solo se muestra al importar (línea ámbar y columna del cuadro).
+- **CSV-6. El puerto y la ruta de un `URL` se descartan** (pediste host exacto). Si un programa
+  limita a `/api`, agregá la regla con ruta a mano.
+
+---
+
 ## Resumen: qué probar en cada fase
 
 Cada fase tiene su sección arriba con los pasos exactos. En orden:

@@ -64,7 +64,8 @@ lo que ya anda; lo que toca el motor se explica antes; código simple y comentad
 ### Target
 - **Sitemap** — árbol de rutas por host con lo capturado; respeta "Solo scope".
 - **Scope** — reglas explícitas de incluir/excluir con regex; aviso al enviar fuera de scope
-  desde Repeater/Intruder.
+  desde Repeater/Intruder. **Import CSV** del scope de HackerOne (WILDCARD/URL/DOMAIN → reglas;
+  CIDR, IP, código fuente y apps móviles → cuadro "Outside mirador's reach").
 
 ### Repeater
 - Editar y reenviar peticiones (método, URL, headers, body). Tiempos. Historial de envíos.
@@ -149,7 +150,8 @@ Varias posiciones (`§valor§`). Modos: sniper, battering ram, pitchfork, cluste
   Con Intercept prendido los frames se frenan, editan, sueltan o descartan. Sub-tabs
   HTTP/WebSockets en Intercept. Burp solo lo tiene en la edición paga.
 - ⬜ **Exportar al asistente de bug bounty de HackerOne** (pendiente).
-- ⬜ **Importar scope de un programa de HackerOne** (pendiente).
+- ✅ **Importar scope de un programa de HackerOne**: desde el asistente, lista pegada o el
+  **CSV de HackerOne** (botón **Import CSV** en Scope; assets no web se listan aparte).
 
 ### Fase 7 — Discovery  ✅ COMPLETA
 Sub-pestaña **Discover**: wordlisting con `common.txt` (y wordlist propia), recursión,

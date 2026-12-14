@@ -4,7 +4,7 @@
 from nicegui import ui
 
 from mirador.guardado import db
-from mirador.interfaz import integracion, scope
+from mirador.interfaz import integracion, scope, scope_csv
 from mirador.interfaz.comun import caja_texto
 
 TIPOS = {"incluir": "Include", "excluir": "Exclude"}
@@ -54,6 +54,7 @@ class PanelScope:
             self.patron = ui.input("Pattern (e.g. *.example.com or /static)").classes("w-96")
             self.patron.on("keydown.enter", self.agregar)
             ui.button("Add", on_click=self.agregar).props("color=orange")
+            self._boton_importar_csv()
 
         self.tabla = ui.table(
             columns=COLUMNAS, rows=[], row_key="id", pagination=0,
@@ -62,6 +63,9 @@ class PanelScope:
         self.tabla.add_slot("body-cell-borrar", CELDA_BORRAR)
         self.tabla.on("alternar", lambda e: self.alternar(e.args))
         self.tabla.on("borrar", lambda e: self.borrar(e.args))
+
+        # Resultado del último "Import CSV": qué quedó fuera del alcance de mirador (no va al proxy)
+        self.caja_csv = ui.column().classes("w-full")
 
         # Importar scope de un programa de HackerOne (Fase 6)
         ui.separator()
@@ -172,6 +176,76 @@ class PanelScope:
             return
         self._importar(incluir, excluir)
         self.lista.value = ""
+
+    # ----- Importar el CSV de scope de HackerOne -----
+
+    def _boton_importar_csv(self):
+        """Botón "Import CSV" con file picker en JS puro (igual que Intruder > Load from file)."""
+        ui.html('''
+        <input type="file" id="fi-scope-csv" style="display:none" accept=".csv,text/csv"
+          onchange="var f=this.files[0];if(!f)return;var r=new FileReader();
+            r.onload=function(e){emitEvent('file_scope_csv',{n:f.name,c:e.target.result})};
+            r.readAsText(f);this.value=''">
+        <button onclick="document.getElementById('fi-scope-csv').click()"
+          title="HackerOne program > Scope > Download CSV"
+          class="q-btn q-btn--outline q-btn--rectangle q-btn--actionable q-focusable q-hoverable"
+          style="padding:4px 10px;font-size:13px;border:1px solid currentColor;border-radius:4px">
+          <span class="q-btn__content row items-center no-wrap">
+            <i class="material-icons" style="font-size:1.1em;margin-right:4px">upload_file</i>Import CSV
+          </span>
+        </button>''', sanitize=False)
+        ui.on("file_scope_csv", lambda e: self.importar_csv(e.args))
+
+    def importar_csv(self, args):
+        contenido = args.get("c", "") if isinstance(args, dict) else ""
+        nombre = args.get("n", "file") if isinstance(args, dict) else "file"
+        resultado = scope_csv.parsear_csv(contenido)
+        self.caja_csv.clear()
+        if resultado.error:
+            # Error claro en pantalla, sin tocar las reglas que ya hay
+            with self.caja_csv:
+                ui.label(f"Could not import '{nombre}': {resultado.error}").classes("text-sm text-red-700")
+            ui.notify(f"Could not import '{nombre}'", type="negative")
+            return
+
+        con = db.conectar()
+        try:
+            n_inc, n_exc = scope.importar_patrones(con, resultado.incluir, resultado.excluir)
+        finally:
+            con.close()
+        self.mostrar()
+
+        sin_bounty = [a.identificador for a in resultado.web if a.enviable and not a.recompensa]
+        with self.caja_csv:
+            ui.label(
+                f"Imported from '{nombre}': {n_inc} new include and {n_exc} new exclude rules "
+                f"({len(resultado.web)} web assets in the file; duplicates skipped)."
+            ).classes("text-sm text-green-800")
+            if sin_bounty:
+                ui.label(f"In scope but NOT eligible for bounty: {', '.join(sin_bounty)}").classes(
+                    "text-sm text-amber-800")
+            if resultado.fuera:
+                ui.label("Outside mirador's reach (not added to Scope, not used by the proxy)").classes(
+                    "text-sm font-bold")
+                ui.table(
+                    columns=[
+                        {"name": "identificador", "label": "Identifier", "field": "identificador",
+                         "align": "left", "classes": "font-mono"},
+                        {"name": "tipo", "label": "Asset type", "field": "tipo", "align": "left"},
+                        {"name": "enviable", "label": "Eligible for submission", "field": "enviable", "align": "left"},
+                        {"name": "recompensa", "label": "Eligible for bounty", "field": "recompensa", "align": "left"},
+                        {"name": "motivo", "label": "Why", "field": "motivo", "align": "left"},
+                    ],
+                    rows=[
+                        {"identificador": a.identificador, "tipo": a.tipo,
+                         "enviable": "yes" if a.enviable else "no",
+                         "recompensa": "yes" if a.recompensa else "no", "motivo": a.motivo}
+                        for a in resultado.fuera
+                    ],
+                    pagination=0,
+                ).classes("w-full").props("dense flat bordered")
+        ui.notify(f"Imported {n_inc} include and {n_exc} exclude rules from '{nombre}'",
+                  type="positive" if (n_inc or n_exc) else "info")
 
     def probar(self):
         url = (self.prueba.value or "").strip()
