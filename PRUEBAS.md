@@ -1474,7 +1474,8 @@ reusa `http_crudo.enviar`.
     sola petición GET/POST que no cambia datos, pero si el endpoint hace algo más que redirigir
     (ej. un logout con `next=`), lo hace.
   - **P2-3. Volver a apretar Test this** manda otra petición y pisa el resultado anterior.
-- Siguientes: reflected-XSS (marcador único), IDOR por GET (comparar respuestas). CSRF/
+- Siguientes: reflected-XSS (marcador único) — **PENDIENTE, no se hizo** (ver "Fase 3 — XSS
+  reflejado: pendiente" más abajo); IDOR por GET (comparar respuestas). CSRF/
   privilege/mass-assignment NO se prueban solos (cambian datos): solo se arman y se abren en
   el Repeater.
 
@@ -1835,6 +1836,15 @@ solo lectura de tu base. **No** hice click en la interfaz: B y C quedan para vos
   desde el historial. Si borrás el historial, desaparece.
 - **DISC-3. Es por firmas conocidas:** lo que no está en las reglas de `tecnologia.py` no aparece
   (no se adivina). Agregar una firma es una línea.
+
+---
+
+## Fase 3 — XSS reflejado: PENDIENTE (no se hizo)
+
+Esta fase **quedó sin hacer**. No hay código nuevo para ella: el detector pasivo
+`reflected-input` sigue igual que antes (marca cuando el valor de un parámetro aparece tal
+cual en una respuesta HTML) y **no** tiene botón **Test this**. Lo hecho en la misma tanda
+(chequeos pasivos y Discovery) quedó commiteado y no depende de esta fase.
 
 ---
 
