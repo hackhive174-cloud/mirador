@@ -324,4 +324,7 @@ async def enviar(texto: str, origen: str, timeout=30.0) -> dict:
         # Los bytes crudos: el Render del Repeater los usa para dibujar imágenes
         "content": r.content,
         "content_type": r.headers.get("content-type", ""),
+        # Para las pruebas activas (Issues > Test this): headers en pares y el # del historial
+        "headers": r.headers.multi_items(),
+        "id": id_peticion,
     }

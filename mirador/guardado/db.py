@@ -127,6 +127,10 @@ def conectar(ruta=RUTA_DB) -> sqlite3.Connection:
     _agregar_columna(con, "escaneada", "INTEGER NOT NULL DEFAULT 0")
     # firma de dedup de los hallazgos (bases que ya tenían la tabla sin esta columna)
     _agregar_columna(con, "firma", "TEXT NOT NULL DEFAULT ''", tabla="hallazgos")
+    # Resultado de la prueba activa (Issues > Test this): '', confirmado, no-confirmado o error,
+    # y el detalle (evidencia + # de la petición de prueba en el historial)
+    _agregar_columna(con, "prueba", "TEXT NOT NULL DEFAULT ''", tabla="hallazgos")
+    _agregar_columna(con, "prueba_detalle", "TEXT NOT NULL DEFAULT ''", tabla="hallazgos")
     # Match & Replace como Burp: orden (botones Up/Down) y comentario por regla.
     # Las reglas viejas tienen orden 0: se ordenan por id, como antes.
     _agregar_columna(con, "orden", "INTEGER NOT NULL DEFAULT 0", tabla="reglas")
@@ -513,7 +517,7 @@ def hallazgos(con, estado=None, severidad=None) -> list:
     donde = "WHERE " + " AND ".join(condiciones) if condiciones else ""
     return con.execute(
         "SELECT h.id, h.id_peticion, h.clase, h.severidad, h.nombre, h.evidencia,"
-        " h.firma, h.estado, h.fecha, p.metodo, p.url, p.origen"
+        " h.firma, h.estado, h.fecha, h.prueba, h.prueba_detalle, p.metodo, p.url, p.origen"
         " FROM hallazgos h JOIN peticiones p ON p.id = h.id_peticion"
         f" {donde} ORDER BY h.id DESC",
         valores,
@@ -522,6 +526,16 @@ def hallazgos(con, estado=None, severidad=None) -> list:
 
 def cambiar_estado_hallazgo(con, id_hallazgo, estado) -> None:
     con.execute("UPDATE hallazgos SET estado = ? WHERE id = ?", (estado, id_hallazgo))
+    con.commit()
+
+
+def guardar_prueba_hallazgo(con, id_hallazgo, resultado, detalle) -> None:
+    """Guarda el resultado de la prueba activa de un hallazgo. Si quedó confirmado,
+    el estado pasa a 'confirmado' (si no, el estado lo sigue decidiendo el usuario)."""
+    con.execute("UPDATE hallazgos SET prueba = ?, prueba_detalle = ? WHERE id = ?",
+                (resultado, detalle, id_hallazgo))
+    if resultado == "confirmado":
+        con.execute("UPDATE hallazgos SET estado = 'confirmado' WHERE id = ?", (id_hallazgo,))
     con.commit()
 
 

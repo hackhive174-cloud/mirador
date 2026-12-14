@@ -13,7 +13,8 @@ import asyncio
 from nicegui import background_tasks, ui
 
 from mirador.guardado import db
-from mirador.interfaz import escaner, http_crudo, revisar
+from mirador.interfaz import escaner, http_crudo, pruebas_activas, revisar
+from mirador.interfaz.comun import confirmar_fuera_scope
 
 CLAVE_ENCENDIDO = "escaner_encendido"  # interruptor on/off, guardado en "ajustes"
 INTERVALO = 2.0   # segundos entre pasadas del bucle
@@ -31,7 +32,11 @@ COLUMNAS = [
     {"name": "url", "label": "URL", "field": "url", "sortable": True, "align": "left",
      "classes": "ellipsis", "style": "max-width: 420px"},
     {"name": "estado", "label": "State", "field": "estado", "sortable": True},
+    # Resultado de la prueba activa: "—" si la clase no se puede probar sola
+    {"name": "prueba", "label": "Test", "field": "prueba", "sortable": True},
 ]
+
+COLORES_PRUEBA = {"confirmado": "text-red-700", "no-confirmado": "text-gray-600", "error": "text-amber-800"}
 
 CELDA_SEV = """
 <q-td :props="props">
@@ -103,8 +108,8 @@ class Issues:
 
         ui.label(
             "Passive scanner: while you browse through the proxy, mirador reviews the traffic "
-            "and lists possible issues here. Nothing is sent to the target. Possible only: "
-            "verify manually."
+            "and lists possible issues here. Nothing is sent to the target unless you click "
+            "Test this (one non-destructive request). Possible only: verify manually."
         ).classes("text-sm text-gray-500")
 
         con = db.conectar()
@@ -177,6 +182,8 @@ class Issues:
                 "metodo": f["metodo"],
                 "url": f["url"],
                 "estado": f["estado"],
+                "prueba": pruebas_activas.RESULTADOS.get(f["prueba"], "")
+                          or ("not tested" if pruebas_activas.tiene_prueba(f["clase"]) else "—"),
             })
         self.tabla.rows = rows
         self.tabla.update()
@@ -201,6 +208,7 @@ class Issues:
             if f["evidencia"]:
                 ui.label("Evidence").classes("text-xs text-gray-500 mt-2")
                 ui.label(f["evidencia"]).classes("text-xs font-mono text-gray-700 break-all")
+            self._seccion_prueba(f)
             with ui.row().classes("items-center gap-2 mt-2"):
                 ui.label("State:").classes("text-sm")
                 ui.select(ESTADOS, value=f["estado"],
@@ -208,6 +216,62 @@ class Issues:
                           ).props("dense").classes("w-40")
                 ui.button("Delete", on_click=lambda h=id_hallazgo: self.borrar(h)
                           ).props("flat color=negative")
+
+    # ---------- Prueba activa (Test this) ----------
+
+    def _seccion_prueba(self, f):
+        """Si la clase del hallazgo tiene prueba automática (no cambia datos), muestra qué
+        variante se mandaría, el botón y el último resultado."""
+        if not pruebas_activas.tiene_prueba(f["clase"]):
+            return
+        prueba = self._preparar(f)
+        with ui.row().classes("items-center gap-2 mt-2"):
+            boton = ui.button("Test this", icon="science").props("color=orange dense")
+            if prueba is None:
+                boton.disable()
+                ui.label("Nothing to test in this request").classes("text-xs text-gray-500")
+            else:
+                ui.label(f"Sends ONE request with {prueba.nota}").classes("text-xs text-gray-500")
+                boton.on_click(lambda b=boton, h=f["id"]: self.probar(h, b))
+        if f["prueba"]:
+            texto = pruebas_activas.RESULTADOS.get(f["prueba"], f["prueba"])
+            ui.label(f"Last test: {texto}").classes(f"text-sm font-bold {COLORES_PRUEBA.get(f['prueba'], '')}")
+            ui.label(f["prueba_detalle"]).classes("text-xs font-mono text-gray-700 break-all")
+
+    def _preparar(self, f):
+        """Arma la variante de prueba a partir de la petición guardada (o None)."""
+        con = db.conectar()
+        try:
+            fila = db.obtener(con, f["id_peticion"])
+        finally:
+            con.close()
+        return pruebas_activas.preparar_de_peticion(f["clase"], fila) if fila else None
+
+    async def probar(self, id_hallazgo, boton):
+        f = self.por_id.get(id_hallazgo)
+        prueba = self._preparar(f) if f else None
+        if prueba is None:
+            ui.notify("Nothing to test (the request is gone or has no redirect parameter)", type="warning")
+            return
+        # Mismo aviso que el Repeater si el destino está fuera de scope
+        if not await confirmar_fuera_scope(prueba.texto):
+            return
+        boton.disable()
+        try:
+            respuesta = await http_crudo.enviar(prueba.texto, escaner.ORIGEN_PRUEBAS)
+        finally:
+            boton.enable()
+        resultado, detalle = pruebas_activas.evaluar(prueba, respuesta)
+        con = db.conectar()
+        try:
+            db.guardar_prueba_hallazgo(con, id_hallazgo, resultado, detalle)
+        finally:
+            con.close()
+        ui.notify(f"{pruebas_activas.RESULTADOS[resultado]}: {detalle}",
+                  type={"confirmado": "negative", "error": "warning"}.get(resultado, "info"))
+        ESCANEO.cambio()
+        self.sincronizar()
+        self.mostrar(id_hallazgo)  # redibuja el detalle con el resultado nuevo
 
     def a_repeater_click(self):
         if self.elegido_peticion is None:

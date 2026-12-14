@@ -1,7 +1,11 @@
 # Tests de las pruebas ACTIVAS (fase 2): arman la variante y confirman el open redirect.
 #   .\.venv-interfaz\Scripts\python.exe -m unittest tests.test_pruebas_activas -v
 
+import asyncio
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qsl, urlsplit
 
 from mirador.interfaz import http_crudo, pruebas_activas as pa
 
@@ -99,6 +103,87 @@ class TestPrepararDePeticion(unittest.TestCase):
         }
         p = pa.preparar_de_peticion("open-redirect-candidate", pet)
         self.assertIn(pa.CANARIO, p.body)
+
+
+class TestEvaluar(unittest.TestCase):
+    def setUp(self):
+        self.p = pa.preparar("open-redirect-candidate", "GET", "https://s.com/x?next=/a")
+
+    def test_confirmado(self):
+        r = {"status": 302, "headers": [("Location", pa.URL_CANARIO)], "body": "", "id": 7}
+        resultado, detalle = pa.evaluar(self.p, r)
+        self.assertEqual(resultado, "confirmado")
+        self.assertIn("#7", detalle)
+        self.assertIn("next =", detalle)
+
+    def test_no_confirmado(self):
+        r = {"status": 200, "headers": [], "body": "ok"}
+        self.assertEqual(pa.evaluar(self.p, r)[0], "no-confirmado")
+
+    def test_error_de_red(self):
+        resultado, detalle = pa.evaluar(self.p, {"error": "ConnectError: refused"})
+        self.assertEqual(resultado, "error")
+        self.assertIn("ConnectError", detalle)
+        self.assertEqual(pa.evaluar(self.p, None)[0], "error")
+
+
+class TestPuntaAPunta(unittest.TestCase):
+    """Manda la variante de verdad (http_crudo.enviar) a un servidor local de mentira,
+    con una base temporal. Sin internet: todo en 127.0.0.1."""
+
+    def setUp(self):
+        import tempfile
+        from functools import partial
+        from pathlib import Path
+        from unittest import mock
+        from mirador.guardado import db
+
+        class Redirige(BaseHTTPRequestHandler):
+            def do_GET(self):
+                # /vuln redirige a lo que venga en next; /seguro siempre a /
+                query = dict(parse_qsl(urlsplit(self.path).query))
+                destino = query.get("next", "/") if self.path.startswith("/vuln") else "/"
+                self.send_response(302)
+                self.send_header("Location", destino)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.servidor = HTTPServer(("127.0.0.1", 0), Redirige)
+        threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.servidor.server_port}"
+        self.dir = tempfile.TemporaryDirectory()
+        ruta = Path(self.dir.name) / "p.db"
+        self.conectar_real, self.ruta = db.conectar, ruta  # guardado ANTES del parche
+        # http_crudo.enviar guarda en la base: que use la temporal, no datos/mirador.db
+        parche = mock.patch.object(http_crudo.db, "conectar", partial(db.conectar, ruta))
+        parche.start()
+        self.addCleanup(parche.stop)
+
+    def tearDown(self):
+        self.servidor.shutdown()
+        self.servidor.server_close()
+        self.dir.cleanup()
+
+    def probar(self, ruta):
+        p = pa.preparar("open-redirect-candidate", "GET", f"{self.base}{ruta}?next=/home")
+        respuesta = asyncio.run(http_crudo.enviar(p.texto, "scanner"))
+        return pa.evaluar(p, respuesta)
+
+    def test_vulnerable_confirma_y_se_guarda_como_scanner(self):
+        resultado, _ = self.probar("/vuln")
+        self.assertEqual(resultado, "confirmado")
+        con = self.conectar_real(self.ruta)
+        try:
+            fila = con.execute("SELECT origen, status FROM peticiones").fetchone()
+        finally:
+            con.close()
+        self.assertEqual((fila["origen"], fila["status"]), ("scanner", 302))
+
+    def test_seguro_no_confirma(self):
+        self.assertEqual(self.probar("/seguro")[0], "no-confirmado")
 
 
 if __name__ == "__main__":

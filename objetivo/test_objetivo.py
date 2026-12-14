@@ -77,6 +77,18 @@ class TestObjetivo(unittest.TestCase):
         self.assertEqual(self.cliente.get("/panel/").status_code, 200)
         self.assertEqual(self.cliente.get("/panel/config").get_json()["debug"], True)
 
+    def test_ir_es_open_redirect(self):
+        r = self.cliente.get("/ir?next=https://mirador-oob.example/")
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r.headers["Location"], "https://mirador-oob.example/")
+
+    def test_ir_seguro_no_sale_del_sitio(self):
+        for malo in ["https://mirador-oob.example/", "//mirador-oob.example/"]:
+            r = self.cliente.get("/ir-seguro", query_string={"next": malo})
+            self.assertEqual(r.status_code, 302)
+            self.assertNotIn("mirador-oob", r.headers["Location"])
+        self.assertEqual(self.cliente.get("/ir-seguro?next=/reflejar").headers["Location"], "/reflejar")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -95,7 +95,7 @@ def _confirmar_redir(status, resp_headers, cuerpo=""):
         for nombre, valor in resp_headers:
             if (nombre or "").lower() == "location" and _host_destino(valor).endswith(CANARIO):
                 return True, f"Location: {valor}"
-    return False, f"HTTP {status} — no redirige al centinela"
+    return False, f"HTTP {status}: does not redirect to the sentinel host"
 
 
 def _preparar_open_redirect(metodo, url, headers, body):
@@ -119,6 +119,23 @@ def _preparar_open_redirect(metodo, url, headers, body):
             return Prueba("open-redirect-candidate", metodo, url, headers, body2,
                           f"{nombre} = {URL_CANARIO}", _confirmar_redir)
     return None
+
+
+# ---------- Evaluar el resultado del envío ----------
+
+# Resultados posibles (se guardan en hallazgos.prueba) y cómo se muestran en la UI
+RESULTADOS = {"confirmado": "Confirmed", "no-confirmado": "Not confirmed", "error": "Error"}
+
+
+def evaluar(prueba, respuesta: dict):
+    """Recibe lo que devolvió http_crudo.enviar(prueba.texto, ...) y dice qué pasó.
+    Devuelve (resultado, detalle): resultado es una clave de RESULTADOS."""
+    if not respuesta or respuesta.get("error"):
+        return "error", f"Request failed: {(respuesta or {}).get('error', 'no response')}"
+    confirmado, evidencia = prueba.confirmar(
+        respuesta.get("status") or 0, respuesta.get("headers") or [], respuesta.get("body") or "")
+    numero = f" (test request #{respuesta['id']})" if respuesta.get("id") else ""
+    return ("confirmado" if confirmado else "no-confirmado"), f"{prueba.nota} -> {evidencia}{numero}"
 
 
 # ---------- Registro + API pública ----------

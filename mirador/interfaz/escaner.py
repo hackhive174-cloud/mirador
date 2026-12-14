@@ -479,6 +479,10 @@ def analizar_peticion(pet) -> list:
 
 # ---------- Una pasada del bot (lógica, sin pantalla) ----------
 
+# Origen con el que se guardan las peticiones de las pruebas activas (pruebas_activas.py)
+ORIGEN_PRUEBAS = "scanner"
+
+
 def escanear_pendientes(con, lote=50) -> int:
     """Toma hasta 'lote' peticiones que todavía no se revisaron, las analiza, guarda
     los hallazgos nuevos y las marca como escaneadas. Devuelve cuántos hallazgos nuevos
@@ -491,6 +495,11 @@ def escanear_pendientes(con, lote=50) -> int:
         return 0
     nuevos = 0
     for pet in pendientes:
+        # Las variantes de prueba (Test this) son tráfico nuestro, no del sitio:
+        # se marcan como revisadas pero no generan hallazgos (si no, cada prueba de
+        # open redirect crearía otro "posible open redirect" sobre sí misma)
+        if pet["origen"] == ORIGEN_PRUEBAS:
+            continue
         for h in analizar_peticion(pet):
             if db.hay_hallazgo_firma(con, h["nombre"], h.get("firma", "")):
                 continue

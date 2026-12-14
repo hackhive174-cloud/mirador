@@ -175,6 +175,29 @@ class TestEscanearPendientes(unittest.TestCase):
         escaner.escanear_pendientes(self.con)
         self.assertEqual(len(db.hallazgos(self.con)), 2)
 
+    def test_no_analiza_sus_propias_pruebas(self):
+        # Una petición de prueba (origen scanner) con un open redirect no genera hallazgo
+        idp = db.guardar_peticion(self.con, "GET", "https://s.com/x?next=https://mirador-oob.example/",
+                                  [], None, escaner.ORIGEN_PRUEBAS)
+        db.guardar_respuesta(self.con, idp, 302, [["Location", "https://mirador-oob.example/"]], b"")
+        self.assertEqual(escaner.escanear_pendientes(self.con), 0)
+        self.assertEqual(db.hallazgos(self.con), [])
+        self.assertEqual(db.peticiones_sin_escanear(self.con), [])  # pero quedó marcada
+
+    def test_guardar_prueba_confirmada_cambia_el_estado(self):
+        idp = self._peticion("https://s.com/login?next=/home", b"ok")
+        escaner.escanear_pendientes(self.con)
+        h = [h for h in db.hallazgos(self.con) if h["clase"] == "open-redirect-candidate"][0]
+        self.assertEqual((h["prueba"], h["estado"]), ("", "nuevo"))
+        db.guardar_prueba_hallazgo(self.con, h["id"], "no-confirmado", "HTTP 200")
+        h = [x for x in db.hallazgos(self.con) if x["id"] == h["id"]][0]
+        self.assertEqual((h["prueba"], h["estado"]), ("no-confirmado", "nuevo"))
+        db.guardar_prueba_hallazgo(self.con, h["id"], "confirmado", "Location: ...")
+        h = [x for x in db.hallazgos(self.con) if x["id"] == h["id"]][0]
+        self.assertEqual((h["prueba"], h["prueba_detalle"], h["estado"]),
+                         ("confirmado", "Location: ...", "confirmado"))
+        self.assertEqual(idp, h["id_peticion"])
+
     def test_sin_pendientes_no_hace_nada(self):
         self.assertEqual(escaner.escanear_pendientes(self.con), 0)
 

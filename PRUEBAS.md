@@ -1404,7 +1404,7 @@ no una confirmación.
 - [ ] Historial, Intercept y Discovery funcionan igual que antes.
 - [ ] La base `datos/mirador.db` abre sin error (se le agregan `hallazgos` y `escaneada`).
 
-### Fase 2 — pruebas activas (en curso)
+### Fase 2 — pruebas activas (en curso: open redirect completo)
 
 Llevar cada hallazgo de "posible" a "confirmado" mandando **una** petición de prueba. Opt-in
 (un click por hallazgo), solo técnicas que NO cambian datos. El motor sigue sin tocarse: se
@@ -1418,9 +1418,62 @@ reusa `http_crudo.enviar`.
   .\.venv-interfaz\Scripts\python.exe -m unittest tests.test_pruebas_activas -v
   ```
   - [ ] Todos en verde (14 tests).
-- **Paso 2 (pendiente):** botón **Test this** en la tarjeta del issue + columna `prueba` en
-  `db.py`; dispara `pruebas_activas` con `http_crudo.enviar(..., "scanner")` y marca el issue
-  **Confirmed / Not confirmed**.
+- **Paso 2 (hecho):** botón **Test this** en el detalle del issue.
+  - Solo aparece en las clases que se pueden probar solas sin cambiar datos (hoy: open redirect).
+  - Manda **una** petición (origen `scanner`, queda en el HTTP history) con el parámetro de
+    redirección apuntando a `https://mirador-oob.example/`. Si el destino está fuera de scope, pide
+    confirmación igual que el Repeater.
+  - Guarda el resultado en el hallazgo (columnas nuevas `prueba` y `prueba_detalle` en `hallazgos`).
+    **Confirmed** también pasa el estado a `confirmado`; **Not confirmed** no toca el estado.
+  - Columna **Test** en la tabla: `Confirmed` / `Not confirmed` / `Error` / `not tested` / `—`.
+  - El escáner pasivo **no analiza** las peticiones de origen `scanner` (si no, cada prueba
+    crearía otro "posible open redirect" sobre sí misma).
+  - El objetivo local tiene dos endpoints nuevos: `/ir?next=` (open redirect **a propósito**) y
+    `/ir-seguro?next=` (solo acepta rutas locales).
+  - **Motor:** no se toca. Lo único compartido es que `db.conectar()` agrega 2 columnas a la tabla
+    `hallazgos` (con el mismo `_agregar_columna` de siempre, que tolera que motor e interfaz
+    arranquen a la vez). La captura, el guardado de `peticiones` y el Intercept no cambian.
+
+  **Prueba A: tests**
+  ```powershell
+  .\.venv-interfaz\Scripts\python.exe -m unittest tests.test_pruebas_activas tests.test_escaner -v
+  .\.venv-objetivo\Scripts\python.exe -m unittest objetivo.test_objetivo -v
+  ```
+  - [ ] Todos `OK`. `test_pruebas_activas` incluye una prueba punta a punta contra un servidor
+        local en 127.0.0.1 (sin internet, base temporal).
+
+  **Prueba B: confirmado** (objetivo corriendo + `mirador.bat`, scanner on)
+  - [ ] En el Chrome de mirador abrí `http://127.0.0.1:5000/ir?next=/reflejar` y
+        `http://127.0.0.1:5000/ir-seguro?next=/reflejar`.
+  - [ ] **Issues**: aparecen dos `Open redirect candidate`, columna **Test** = `not tested`.
+  - [ ] Clic en el de `/ir` → detalle: botón naranja **Test this** y
+        `Sends ONE request with next = https://mirador-oob.example/`.
+  - [ ] **Test this** → aviso rojo `Confirmed: ... Location: https://mirador-oob.example/ (test request #N)`.
+        Columna **Test** = `Confirmed`, **State** = `confirmado`.
+  - [ ] **Proxy > HTTP history**: está la petición #N con Source `scanner`, status 302.
+  - [ ] Esperá unos segundos: **no** aparece un issue nuevo por esa petición #N.
+
+  **Prueba C: no confirmado**
+  - [ ] Clic en el de `/ir-seguro` → **Test this** → aviso `Not confirmed: ... HTTP 302: does not
+        redirect to the sentinel host`. **State** sigue `nuevo`.
+
+  **Prueba D: error y scope**
+  - [ ] Pará el objetivo (Ctrl+C) y **Test this** de nuevo → `Error: Request failed: ConnectError...`.
+  - [ ] Con una regla Include que no cubra `127.0.0.1` (ej. `*.ejemplo.com`), **Test this** →
+        diálogo **⚠ Out of scope**. **Cancel** no manda nada.
+  - [ ] Un issue de otra clase (ej. CSRF): no tiene botón **Test this**, columna **Test** = `—`.
+
+  **Lo que probé yo:** tests (319 de interfaz, 38 de motor, 12 del objetivo, todos OK), incluida la
+  punta a punta con `http_crudo.enviar` real contra un servidor local. **No** hice click en la UI:
+  B–D quedan para vos.
+
+  **Dudas del paso 2**
+  - **P2-1. "Not confirmed" no descarta el issue:** el parámetro podría ser vulnerable con otro
+    bypass (`//`, `\\`, `@`...). Hoy solo se prueba `https://mirador-oob.example/`.
+  - **P2-2. La variante viaja con las cookies de la petición original** (es la misma sesión). Es una
+    sola petición GET/POST que no cambia datos, pero si el endpoint hace algo más que redirigir
+    (ej. un logout con `next=`), lo hace.
+  - **P2-3. Volver a apretar Test this** manda otra petición y pisa el resultado anterior.
 - Siguientes: reflected-XSS (marcador único), IDOR por GET (comparar respuestas). CSRF/
   privilege/mass-assignment NO se prueban solos (cambian datos): solo se arman y se abren en
   el Repeater.

@@ -22,6 +22,8 @@ PAGINA_INICIO = """<!doctype html>
   <li><a href="/reflejar?q=hola&pagina=1">/reflejar?q=hola&amp;pagina=1</a> — devuelve los parámetros</li>
   <li><a href="/headers">/headers</a> — devuelve los headers que llegaron</li>
   <li><a href="/cookies">/cookies</a> — setea cookies y muestra las que llegaron</li>
+  <li><a href="/ir?next=/reflejar">/ir?next=/reflejar</a> — redirige a "next" (open redirect A PROPÓSITO)</li>
+  <li><a href="/ir-seguro?next=/reflejar">/ir-seguro?next=/reflejar</a> — redirige solo a rutas locales</li>
 </ul>
 """
 
@@ -121,6 +123,22 @@ def panel():
 @app.get("/panel/config")
 def panel_config():
     return jsonify({"debug": True, "version": "1.0"})
+
+
+@app.get("/ir")
+def ir():
+    # Open redirect A PROPÓSITO (para probar Issues > Test this): redirige a lo que
+    # venga en ?next=, aunque sea otro sitio.
+    return redirect(request.args.get("next", "/"))
+
+
+@app.get("/ir-seguro")
+def ir_seguro():
+    # La versión bien hecha: solo acepta rutas locales ("/algo", no "//otro" ni "https://").
+    destino = request.args.get("next", "/")
+    if not destino.startswith("/") or destino.startswith("//"):
+        destino = "/"
+    return redirect(destino)
 
 
 @app.get("/salir")
