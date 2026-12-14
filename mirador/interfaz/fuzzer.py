@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from nicegui import ui
 
-from mirador.interfaz import http_crudo, intruder
+from mirador.interfaz import descubrir, http_crudo, intruder
 from mirador.interfaz.comun import caja_texto, confirmar_fuera_scope
 
 MARCA = intruder.MARCA
@@ -27,6 +27,12 @@ COLUMNAS = [
     {"name": "status", "label": "Status", "field": "status", "sortable": True},
     {"name": "largo", "label": "Length", "field": "largo", "sortable": True},
     {"name": "milis", "label": "ms", "field": "milis", "sortable": True},
+]
+
+# Wordlists incluidas en el repo que se pueden cargar de un click (las de Discovery)
+LISTAS_INCLUIDAS = [
+    (descubrir.LISTA_OCULTOS, "hidden-files.txt"),
+    (descubrir.LISTA_INCLUIDA, "common.txt"),
 ]
 
 
@@ -232,6 +238,12 @@ class Fuzzer:
                 self.caja_valores.on_value_change(self.al_editar_payloads)
                 with ui.row().classes("items-center gap-2"):
                     self._boton_cargar_archivo()
+                    # Las wordlists que vienen con mirador (las mismas de Discovery)
+                    with ui.button("Load bundled list", icon="list").props("outline size=sm"):
+                        with ui.menu():
+                            for ruta, nombre in LISTAS_INCLUIDAS:
+                                ui.menu_item(nombre, on_click=lambda _, r=ruta, n=nombre:
+                                             self._cargar_lista_incluida(r, n))
                     ui.button("Clear", on_click=self.limpiar_payloads).props("outline size=sm")
                     ui.button("Deduplicate", on_click=self.deduplicar).props("outline size=sm")
                     self.caja_add = ui.input(placeholder="Add a new item").props("dense outlined").classes("w-48")
@@ -297,6 +309,11 @@ class Fuzzer:
           </span>
         </button>''', sanitize=False)
         ui.on('file_intruder', lambda e: self._archivo_cargado(e.args))
+
+    def _cargar_lista_incluida(self, ruta, nombre):
+        """Carga una de las wordlists que vienen con mirador como si fuera un archivo."""
+        palabras = descubrir.cargar_lista_incluida(ruta)
+        self._archivo_cargado({"n": nombre, "c": "\n".join(palabras)})
 
     def _archivo_cargado(self, args):
         """Llega el contenido del archivo elegido: pasa el set a "Simple list" y lo carga."""

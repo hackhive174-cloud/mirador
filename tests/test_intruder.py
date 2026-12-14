@@ -170,5 +170,19 @@ class TestGrepExtract(unittest.TestCase):
         self.assertEqual(intruder.grep_extract("x", ["("])["("], "(bad regex)")
 
 
+class TestListasIncluidas(unittest.TestCase):
+    """El menú "Load bundled list" del Intruder ofrece las wordlists del repo."""
+
+    def test_listas_existen_y_cargan(self):
+        from mirador.interfaz import descubrir, fuzzer
+        nombres = [n for _, n in fuzzer.LISTAS_INCLUIDAS]
+        self.assertIn("hidden-files.txt", nombres)
+        for ruta, nombre in fuzzer.LISTAS_INCLUIDAS:
+            palabras = descubrir.cargar_lista_incluida(ruta)
+            self.assertTrue(palabras, nombre)
+        ocultos = descubrir.cargar_lista_incluida(descubrir.LISTA_OCULTOS)
+        self.assertIn(".env", ocultos)
+
+
 if __name__ == "__main__":
     unittest.main()

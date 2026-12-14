@@ -1831,7 +1831,8 @@ solo lectura de tu base. **No** hice click en la interfaz: B y C quedan para vos
 **Dudas**
 - **DISC-1. Pediste fuzzing "reusando la base del Intruder";** usé Discovery porque ya es el fuzzer
   de contenido (con recursión y anti-200-falsos) y el Intruder es para parámetros. Hacerlo dos veces
-  rompería la regla de no duplicar. Si lo querías en el Intruder igual, avisame.
+  rompería la regla de no duplicar. ✅ **Resuelta:** el Intruder ahora tiene **Load bundled list**
+  (ver "Intruder — wordlists incluidas" abajo), que carga las mismas listas sin duplicar código.
 - **DISC-2. El fingerprint no se guarda:** se calcula al apretar **Refresh** (y al abrir la página)
   desde el historial. Si borrás el historial, desaparece.
 - **DISC-3. Es por firmas conocidas:** lo que no está en las reglas de `tecnologia.py` no aparece
@@ -2062,3 +2063,26 @@ Sitemap · Decoder · Comparer.
 11. **HTTPS:** para ver tráfico HTTPS del navegador hay que instalar el certificado de
     mitmproxy (con el motor corriendo y el navegador usando el proxy, entrá a http://mitm.it).
 12. ~~No hice ningún commit de git.~~ Desde la Fase 0 hay repo de git (ver Fase 0 → Parte 1).
+
+---
+
+## Intruder — wordlists incluidas (cierra DISC-1)
+
+**Qué hace:** en **Intruder > Payloads**, al lado de **Load from file**, hay un botón
+**Load bundled list** con un menú: **hidden-files.txt** (la lista chica de archivos ocultos) y
+**common.txt** (SecLists). Carga la lista en el set elegido, igual que si fuera un archivo.
+Las listas son las mismas de Discovery (se leen con el mismo código, no hay copia).
+
+**Pasos**
+1. Arrancá mirador y el objetivo local (`.\.venv-objetivo\Scripts\python.exe -m objetivo`).
+2. En History, click derecho en cualquier GET a `127.0.0.1:5000` → **Send to Intruder**.
+3. En **Positions**, dejá la primera línea como `GET /§x§ HTTP/1.1` (seleccioná `x` → **Add §**).
+4. En **Payloads**, apretá **Load bundled list → hidden-files.txt**.
+   - [ ] Sale el aviso "Loaded N payloads from 'hidden-files.txt'" y la caja se llena (`.env`, `.git/HEAD`...).
+   - [ ] **Payload count** y **Request count** se actualizan.
+5. **Load bundled list → common.txt**: [ ] reemplaza la lista por la grande (unas 4700).
+6. Volvé a hidden-files, **Start attack**: [ ] las rutas con `/` (ej `.git/HEAD`) salen sin
+   codificar la barra (URL-encode deja `/` tal cual).
+
+**Lo que probé yo:** tests de interfaz OK (incluye uno nuevo que verifica que las listas del menú
+existen y cargan). **No** hice click en la interfaz.
