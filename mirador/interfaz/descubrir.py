@@ -30,6 +30,8 @@ from mirador.interfaz import http_crudo, revisar
 LISTA_INCLUIDA = Path(__file__).parent.parent / "listas" / "common.txt"
 # Lista chica propia de archivos ocultos / olvidados (.env, .git/HEAD, backups, dumps...)
 LISTA_OCULTOS = Path(__file__).parent.parent / "listas" / "ocultos.txt"
+# Lista chica propia de rutas de API (swagger/openapi, graphql, health...) para el lote
+LISTA_API = Path(__file__).parent.parent / "listas" / "api.txt"
 
 CODIGOS_DEFECTO = "200,204,301,302,307,308,401,403,405"
 REDIRECCIONES = {301, 302, 303, 307, 308}

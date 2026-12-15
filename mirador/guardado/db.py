@@ -507,6 +507,16 @@ def respuestas_para_huellas(con, limite=3000, tope_body=200_000) -> list:
     ).fetchall()
 
 
+def urls_vistas(con, limite=20000) -> list:
+    """Las últimas peticiones con respuesta: solo url y headers de respuesta (sin bodies).
+    Lo usa el Discover por lotes para saber qué hosts se vieron y si responden JSON."""
+    return con.execute(
+        "SELECT url, resp_headers FROM peticiones"
+        " WHERE status IS NOT NULL AND origen != 'websocket' ORDER BY id DESC LIMIT ?",
+        (limite,),
+    ).fetchall()
+
+
 def obtener(con, id_peticion):
     """Devuelve una petición completa (con bodies), o None si no existe."""
     return con.execute(

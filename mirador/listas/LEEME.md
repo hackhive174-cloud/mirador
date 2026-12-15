@@ -9,5 +9,9 @@
   que suelen filtrar algo (`.env`, `.git/HEAD`, backups, dumps, configs de editores).
   En Discovery aparece como **hidden-files.txt**.
 
+- `api.txt`: lista propia de mirador, chica (~90 entradas): rutas típicas de una API
+  (versiones, swagger/openapi, GraphQL, health/actuator, `.well-known`). La usa el
+  **Batch from Scope** de Discovery para los hosts que parecen API.
+
 Para usar otra lista (por ejemplo `raft-medium-directories.txt` de tu clon de SecLists),
 elegí "Propia" en Discovery y cargá el archivo.

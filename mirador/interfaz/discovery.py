@@ -11,7 +11,7 @@ import httpx
 from nicegui import background_tasks, ui
 
 from mirador.guardado import db
-from mirador.interfaz import descubrir, http_crudo, revisar, scope
+from mirador.interfaz import descubrir, discover_lote, http_crudo, revisar, scope
 from mirador.interfaz.comun import caja_texto, confirmar_fuera_scope
 
 COLUMNAS = [
@@ -26,6 +26,18 @@ COLUMNAS = [
     # Se ordena por gravedad (rango 4/3/2/1/0); la celda dibuja el chip de color
     {"name": "findings", "label": "Possible disclosure", "field": "rango", "sortable": True, "align": "left"},
 ]
+
+# Tabla de objetivos del Batch from Scope
+COLUMNAS_LOTE = [
+    {"name": "base", "label": "Base URL", "field": "base", "sortable": True, "align": "left"},
+    {"name": "perfil", "label": "Profile", "field": "perfil", "sortable": True},
+    {"name": "motivo", "label": "Why", "field": "motivo", "align": "left",
+     "classes": "ellipsis", "style": "max-width: 280px"},
+    {"name": "regla", "label": "Scope rule", "field": "regla", "sortable": True, "align": "left"},
+    {"name": "vistas", "label": "Seen", "field": "vistas", "sortable": True},
+    {"name": "bounty", "label": "Bounty", "field": "bounty", "sortable": True},
+]
+TEXTOS_BOUNTY = {1: "Pays", 0: "No bounty", None: "no data"}
 
 COLORES = {"high": "red-7", "medium": "orange-8", "low": "amber-9", "info": "blue-grey-5"}
 COLOR_PUBLICO = "grey-5"  # claves públicas por diseño (reCAPTCHA, Stripe pk_...): no es bug
@@ -69,6 +81,10 @@ def filtrar_filas(filas, solo_revision, incluir_publicos):
 
 INCLUIDA = "incluida"
 OCULTOS = "ocultos"
+APIS = "api"
+# Las listas que vienen en el repo: clave del selector -> archivo
+LISTAS_REPO = {INCLUIDA: descubrir.LISTA_INCLUIDA, OCULTOS: descubrir.LISTA_OCULTOS,
+               APIS: descubrir.LISTA_API}
 OTRA = "otra"
 PROPIA = "propia"
 SECLISTS = "seclists:"  # + nombre del archivo, ej: "seclists:quickhits.txt"
@@ -77,7 +93,8 @@ SECLISTS = "seclists:"  # + nombre del archivo, ej: "seclists:quickhits.txt"
 def opciones_lista():
     """Opciones del selector de wordlist: la incluida, las del catálogo, otra y propia."""
     opciones = {INCLUIDA: "common.txt · bundled, the feroxbuster one (~4.7k)",
-                OCULTOS: "hidden-files.txt · bundled, small: .env, .git, backups, dumps (~90)"}
+                OCULTOS: "hidden-files.txt · bundled, small: .env, .git, backups, dumps (~90)",
+                APIS: "api.txt · bundled, small: versions, swagger/openapi, graphql, health (~90)"}
     for nombre, descripcion in descubrir.CATALOGO:
         opciones[SECLISTS + nombre] = f"{nombre} · {descripcion}"
     opciones[OTRA] = "Other from SecLists (type the name)..."
@@ -109,21 +126,7 @@ async def correr_busqueda(base, palabras, metodo, headers, codigos, max_profundi
     """Corre la búsqueda y va llenando BUSQUEDA. No toca la pantalla: así no depende
     de la página donde apretaste Start (corre como tarea del servidor)."""
     b = BUSQUEDA
-
-    def al_hallazgo(hallazgo, r):
-        id_peticion = http_crudo.guardar_resultado(metodo, hallazgo["url"], headers, r["status"],
-                                                   r["headers"], r["content"], "discovery")
-        # Lo público por diseño (reCAPTCHA, pk_...) no se taggea: es ruido
-        peor_real = revisar.peor(hallazgo["revision"], incluir_publicos=False)
-        if peor_real:
-            # Tag para encontrarlas también en el HTTP history (buscar "disclosure")
-            con = db.conectar()
-            try:
-                db.guardar_nota_tags(con, id_peticion, "", f"disclosure:{peor_real}")
-            finally:
-                con.close()
-        b.filas.append(fila_tabla(len(b.filas) + 1, id_peticion, hallazgo))
-        b.cambio()
+    al_hallazgo = _guardar_hallazgo(b, metodo, headers)
 
     def al_progreso(hechas, total, errores):
         extra = f" · {errores} errors" if errores else ""
@@ -142,16 +145,84 @@ async def correr_busqueda(base, palabras, metodo, headers, codigos, max_profundi
             )
     finally:
         b.corriendo = False
-        fin = "stopped" if b.detener else "finished"
-        if estado:
-            errores = f", {estado['errores']} errors" if estado["errores"] else ""
-            detalles = [f"{sum(1 for f in b.filas if f['rango'] and not f['solo_publico'])} possible disclosures"]
-            if estado["comodines"]:
-                detalles.append(f"{estado['comodines']} filtered as catch-all")
-            b.progreso = (f"{fin}: {estado['hallazgos']} hits ({', '.join(detalles)}) in "
-                          f"{estado['hechas']} requests{errores}")
-        else:
-            b.progreso = fin
+        b.progreso = _resumen_final(b, estado)
+        b.cambio()
+
+
+def _resumen_final(b, estado, extra=""):
+    """El texto de progreso al terminar (o al cortar con Stop)."""
+    fin = "stopped" if b.detener else "finished"
+    if not estado:
+        return fin + extra
+    errores = f", {estado['errores']} errors" if estado["errores"] else ""
+    detalles = [f"{sum(1 for f in b.filas if f['rango'] and not f['solo_publico'])} possible disclosures"]
+    if estado["comodines"]:
+        detalles.append(f"{estado['comodines']} filtered as catch-all")
+    return (f"{fin}: {estado['hallazgos']} hits ({', '.join(detalles)}) in "
+            f"{estado['hechas']} requests{errores}{extra}")
+
+
+def _guardar_hallazgo(b, metodo, headers):
+    """Devuelve el al_hallazgo de explorar: guarda la ruta encontrada en la base y la
+    suma a la tabla compartida. Lo usan la búsqueda simple y la por lotes."""
+
+    def al_hallazgo(hallazgo, r):
+        id_peticion = http_crudo.guardar_resultado(metodo, hallazgo["url"], headers, r["status"],
+                                                   r["headers"], r["content"], "discovery")
+        # Lo público por diseño (reCAPTCHA, pk_...) no se taggea: es ruido
+        peor_real = revisar.peor(hallazgo["revision"], incluir_publicos=False)
+        if peor_real:
+            # Tag para encontrarlas también en el HTTP history (buscar "disclosure")
+            con = db.conectar()
+            try:
+                db.guardar_nota_tags(con, id_peticion, "", f"disclosure:{peor_real}")
+            finally:
+                con.close()
+        b.filas.append(fila_tabla(len(b.filas) + 1, id_peticion, hallazgo))
+        b.cambio()
+
+    return al_hallazgo
+
+
+async def correr_lote(trabajos, metodo, headers, codigos, max_profundidad, concurrencia, rps,
+                      permitir):
+    """Batch from Scope: corre explorar() sobre cada (base, palabras), uno tras otro,
+    con los mismos ajustes. Llena la misma BUSQUEDA (misma tabla, mismo Stop).
+    Si un host falla entero (no resuelve, se cae), se anota y se sigue con el próximo."""
+    b = BUSQUEDA
+    al_hallazgo = _guardar_hallazgo(b, metodo, headers)
+    totales = {"hechas": 0, "total": 0, "errores": 0, "hallazgos": 0, "comodines": 0}
+    fallidos, hechos = [], 0
+    try:
+        async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=15.0) as cliente:
+            for i, (base, palabras) in enumerate(trabajos, 1):
+                if b.detener:
+                    break
+
+                def al_progreso(hechas, total, errores, i=i, base=base):
+                    extra = f" · {errores} errors" if errores else ""
+                    b.progreso = f"target {i}/{len(trabajos)} · {base} · {hechas}/{total}{extra}"
+                    b.cambio()
+
+                try:
+                    estado = await descubrir.explorar(
+                        cliente, base, palabras, metodo=metodo, headers=headers, codigos=codigos,
+                        max_profundidad=max_profundidad, concurrencia=concurrencia, rps=rps,
+                        al_hallazgo=al_hallazgo, al_progreso=al_progreso,
+                        detener=lambda: b.detener, permitir=permitir,
+                    )
+                except Exception:  # un host roto no corta el lote entero
+                    fallidos.append(base)
+                    continue
+                hechos += 1
+                for clave in totales:
+                    totales[clave] += estado.get(clave, 0)
+    finally:
+        b.corriendo = False
+        extra = f" · {hechos}/{len(trabajos)} targets"
+        if fallidos:
+            extra += f" · failed: {', '.join(fallidos)}"
+        b.progreso = _resumen_final(b, totales, extra)
         b.cambio()
 
 
@@ -160,8 +231,8 @@ class Discovery:
         """ver_en_historial(id): abre un hallazgo en el detalle del Historial."""
         self.ver_en_historial = ver_en_historial
         self.version_vista = -1  # qué versión de BUSQUEDA muestra esta página
-        self._incluida = None  # se lee del disco la primera vez que se usa
-        self._ocultos = None   # idem, la lista chica de archivos ocultos
+        self._repo = {}        # listas del repo (common, hidden, api): se leen la 1ª vez que se usan
+        self.lote = []         # objetivos del Batch from Scope (discover_lote.Objetivo)
         self._bajadas = {}     # nombre de SecLists -> palabras (ya bajadas o leídas de datos/listas/)
 
         ui.label(
@@ -202,6 +273,8 @@ class Discovery:
                     self.boton_detener = ui.button("Stop", on_click=self.pedir_detener).props("flat")
                     self.boton_detener.disable()
                     self.progreso = ui.label("")
+
+        self._armar_lote()
 
         with ui.row().classes("w-full items-center"):
             self.solo_revision = ui.switch("Only possible disclosures", on_change=self.dibujar_tabla)
@@ -247,44 +320,45 @@ class Discovery:
         self.version_vista = b.version
         self.progreso.text = b.progreso
         self.boton_iniciar.set_enabled(not b.corriendo)
+        self.boton_lote.set_enabled(not b.corriendo)
+        self.boton_detener_lote.set_enabled(b.corriendo)
         self.boton_detener.set_enabled(b.corriendo)
         self.dibujar_tabla()
 
     # ---------- Wordlist ----------
 
-    def lista_incluida(self):
-        if self._incluida is None:
-            self._incluida = descubrir.cargar_lista_incluida()
-        return self._incluida
+    def lista_repo(self, clave):
+        """Una de las listas que vienen en el repo (se lee del disco una sola vez)."""
+        if clave not in self._repo:
+            self._repo[clave] = descubrir.cargar_lista_incluida(LISTAS_REPO[clave])
+        return self._repo[clave]
 
-    def nombre_seclists(self):
-        """El archivo de SecLists elegido (del catálogo o escrito en "Otra"), o "" si no aplica."""
-        fuente = self.fuente.value or ""
+    def nombre_seclists(self, fuente=None):
+        """El archivo de SecLists elegido (del catálogo o escrito en "Otra"), o "" si no aplica.
+        fuente: la clave del selector (por defecto, el de arriba)."""
+        fuente = (self.fuente.value if fuente is None else fuente) or ""
         if fuente.startswith(SECLISTS):
             return fuente[len(SECLISTS):]
         if fuente == OTRA:
             return descubrir.nombre_seclists_valido(self.otra.value)
         return ""
 
-    def palabras(self):
+    def palabras(self, fuente=None):
         """Las palabras de la lista elegida, o None si es de SecLists y todavía no se bajó."""
-        if self.fuente.value == INCLUIDA:
-            return self.lista_incluida()
-        if self.fuente.value == OCULTOS:
-            if self._ocultos is None:
-                self._ocultos = descubrir.cargar_lista_incluida(descubrir.LISTA_OCULTOS)
-            return self._ocultos
-        if self.fuente.value == PROPIA:
+        fuente = self.fuente.value if fuente is None else fuente
+        if fuente in LISTAS_REPO:
+            return self.lista_repo(fuente)
+        if fuente == PROPIA:
             return descubrir.leer_lista(self.caja_lista.value)
-        return self._bajadas.get(self.nombre_seclists())
+        return self._bajadas.get(self.nombre_seclists(fuente))
 
-    async def preparar_palabras(self):
+    async def preparar_palabras(self, fuente=None):
         """Como palabras(), pero si es de SecLists y falta, la baja (o la lee de datos/listas/).
         Devuelve None (y avisa) si no se pudo."""
-        palabras = self.palabras()
+        palabras = self.palabras(fuente)
         if palabras is not None:
             return palabras
-        nombre = self.nombre_seclists()
+        nombre = self.nombre_seclists(fuente)
         if not nombre:
             ui.notify("Type the name of a SecLists .txt file, e.g. raft-large-words.txt",
                       type="warning")
@@ -326,6 +400,167 @@ class Discovery:
     def cargar(self, url):
         """Recibe una URL desde el detalle del Historial y la usa como base."""
         self.base.value = url.split("?")[0]
+
+    # ---------- Batch from Scope ----------
+
+    def _armar_lote(self):
+        """Sección plegable: arma objetivos desde las reglas de Scope y los corre en tanda,
+        con wordlist según el perfil (web o API). Usa los ajustes del formulario de arriba."""
+        listas = {k: v for k, v in opciones_lista().items() if k not in (OTRA, PROPIA)}
+        with ui.expansion("Batch from Scope", icon="playlist_play").classes("w-full").props(
+                "dense header-class=text-orange-700"):
+            ui.label(
+                "Builds targets from your Scope include rules: exact hosts as they are; wildcards "
+                "(*.site.com) as the root domain plus the subdomains already seen in your history "
+                "(nothing is guessed). Each target gets a Web or API profile, and the profile picks "
+                "the wordlist. Method, headers, status codes, recursion, threads and rate limit "
+                "come from the form above. Targets run one after another."
+            ).classes("text-xs text-gray-500")
+            with ui.row().classes("w-full items-center gap-3"):
+                ui.button("Load targets from Scope", icon="download",
+                          on_click=self.cargar_lote).props("outline size=sm")
+                self.lista_web = ui.select(listas, value=INCLUIDA, label="Web wordlist",
+                                           on_change=self.contar_lote).classes("w-72")
+                self.lista_api = ui.select(listas, value=APIS, label="API wordlist",
+                                           on_change=self.contar_lote).classes("w-72")
+                self.sumar_ocultos = ui.checkbox("+ hidden-files.txt on every target", value=True,
+                                                 on_change=self.contar_lote)
+                self.solo_bounty = ui.checkbox("Only rules that pay bounty", value=False,
+                                               on_change=self.dibujar_lote)
+            self.tabla_lote = ui.table(
+                columns=COLUMNAS_LOTE, rows=[], row_key="base", selection="multiple",
+                pagination={"rowsPerPage": 15, "sortBy": "base"}, on_select=self.contar_lote,
+            ).classes("w-full").props("dense flat bordered")
+            self.salteados = ui.label("").classes("text-xs text-gray-500 whitespace-pre-line")
+            with ui.row().classes("items-center gap-2"):
+                ui.button("Set Web", on_click=lambda: self.cambiar_perfil(discover_lote.WEB)).props(
+                    "outline size=sm")
+                ui.button("Set API", on_click=lambda: self.cambiar_perfil(discover_lote.API)).props(
+                    "outline size=sm")
+                self.boton_lote = ui.button("Start batch", icon="play_arrow",
+                                            on_click=self.iniciar_lote).props("color=orange size=sm")
+                # El mismo Stop de arriba (corta todo el lote), repetido acá para tenerlo a mano
+                self.boton_detener_lote = ui.button("Stop", on_click=self.pedir_detener).props(
+                    "flat size=sm")
+                self.cuenta_lote = ui.label("Load the targets first").classes("text-sm text-gray-600")
+
+    def cargar_lote(self):
+        """Lee las reglas de Scope y el historial y arma la tabla de objetivos."""
+        con = db.conectar()
+        try:
+            preparadas = scope.cargar(con)
+            bounty = {r["patron"]: r["bounty"] for r in db.reglas_scope(con) if r["tipo"] == "incluir"}
+            filas = [(f["url"], f["resp_headers"]) for f in db.urls_vistas(con)]
+        finally:
+            con.close()
+        if not preparadas[0]:
+            ui.notify("There are no active include rules in Scope", type="warning")
+            return
+        self.lote, salteados = discover_lote.objetivos_desde_scope(preparadas, filas, bounty)
+        self.salteados.text = ("Skipped:\n" + "\n".join(f"· {r}: {m}" for r, m in salteados)
+                               if salteados else "")
+        self.dibujar_lote()
+        # Por defecto quedan todos elegidos (los que se ven)
+        self.tabla_lote.selected = list(self.tabla_lote.rows)
+        self.contar_lote()
+        ui.notify(f"{len(self.lote)} targets from Scope")
+
+    def dibujar_lote(self, *_):
+        visibles = [o for o in self.lote if not self.solo_bounty.value or o.bounty == 1]
+        self.tabla_lote.rows = [{
+            "base": o.base, "perfil": discover_lote.PERFILES[o.perfil], "motivo": o.motivo,
+            "regla": o.regla, "vistas": o.vistas, "bounty": TEXTOS_BOUNTY.get(o.bounty, "no data"),
+        } for o in visibles]
+        bases = {f["base"] for f in self.tabla_lote.rows}
+        self.tabla_lote.selected = [f for f in self.tabla_lote.selected if f["base"] in bases]
+        self.tabla_lote.update()
+        self.contar_lote()
+
+    def cambiar_perfil(self, perfil):
+        """Set Web / Set API: cambia a mano el perfil de los objetivos elegidos."""
+        elegidas = {f["base"] for f in self.tabla_lote.selected}
+        if not elegidas:
+            ui.notify("Select targets first", type="warning")
+            return
+        for o in self.lote:
+            if o.base in elegidas:
+                o.perfil, o.motivo = perfil, "set by hand"
+        self.dibujar_lote()
+        self.tabla_lote.selected = [f for f in self.tabla_lote.rows if f["base"] in elegidas]
+        self.contar_lote()
+
+    def objetivos_elegidos(self):
+        elegidas = {f["base"] for f in self.tabla_lote.selected}
+        return [o for o in self.lote if o.base in elegidas]
+
+    def palabras_de_perfil(self, perfil):
+        """La wordlist de un perfil ya armada, o None si es de SecLists y falta bajarla."""
+        fuente = self.lista_api.value if perfil == discover_lote.API else self.lista_web.value
+        principal = self.palabras(fuente)
+        if principal is None:
+            return None
+        extra = self.lista_repo(OCULTOS) if self.sumar_ocultos.value else []
+        return discover_lote.unir_listas(extra, principal)
+
+    def contar_lote(self, *_):
+        elegidos = self.objetivos_elegidos()
+        if not self.lote:
+            return
+        total = 0
+        for o in elegidos:
+            palabras = self.palabras_de_perfil(o.perfil)
+            if palabras is None:
+                self.cuenta_lote.text = f"{len(elegidos)} targets selected (wordlist not downloaded yet)"
+                return
+            total += len(palabras)
+        self.cuenta_lote.text = f"{len(elegidos)} targets selected · ~{total} requests (before recursion)"
+
+    async def iniciar_lote(self):
+        if BUSQUEDA.corriendo:
+            ui.notify("A discovery is already running", type="warning")
+            return
+        elegidos = self.objetivos_elegidos()
+        if not elegidos:
+            ui.notify("Select at least one target", type="warning")
+            return
+        try:
+            codigos = descubrir.parsear_codigos(self.codigos.value)
+        except ValueError as error:
+            ui.notify(str(error), type="warning")
+            return
+        # Las listas de SecLists se bajan acá si hace falta (una vez por perfil usado)
+        trabajos = []
+        for o in elegidos:
+            fuente = self.lista_api.value if o.perfil == discover_lote.API else self.lista_web.value
+            if await self.preparar_palabras(fuente) is None:
+                return
+            palabras = self.palabras_de_perfil(o.perfil)
+            if palabras:
+                trabajos.append((o.base, palabras))
+        self.contar()
+        if not trabajos:
+            ui.notify("The wordlists are empty", type="warning")
+            return
+
+        # Todos salen de reglas de incluir; igual, los directorios que aparezcan solo
+        # se exploran si siguen en scope (lo excluido queda afuera)
+        preparadas = scope.cargar()
+        permitir = lambda url: scope.en_scope(url, preparadas)
+        if BUSQUEDA.corriendo:
+            return
+        b = BUSQUEDA
+        b.corriendo, b.detener = True, False
+        b.filas = []
+        b.progreso = f"starting batch of {len(trabajos)} targets..."
+        b.cambio()
+        self.limpiar_vista()
+        self.sincronizar()
+        background_tasks.create(correr_lote(
+            trabajos, self.metodo.value, descubrir.leer_headers(self.caja_headers.value), codigos,
+            max_profundidad=int(self.profundidad.value or 0),
+            concurrencia=int(self.concurrencia.value or 1), rps=self.rps.value or 0,
+            permitir=permitir,
+        ), name="discovery-lote")
 
     # ---------- Vista previa ----------
 

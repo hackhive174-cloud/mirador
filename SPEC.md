@@ -96,6 +96,11 @@ lo que ya anda; lo que toca el motor se explica antes; código simple y comentad
 - Sub-pestaña **Discover** — prueba `URL base + palabra` por cada línea de una wordlist
   (incluida `common.txt`). Recursión en directorios, profundidad máxima. Solo guarda
   hallazgos (origen `discovery`). Aviso fuera de scope.
+  **Batch from Scope**: arma objetivos desde las reglas de incluir (hosts exactos; comodines
+  = dominio raíz + subdominios ya vistos en el historial), les asigna perfil **Web** o **API**
+  (por nombre de host, ruta de la regla o % de respuestas JSON) y los corre en tanda con la
+  wordlist de cada perfil (`common.txt` / `api.txt`, + `hidden-files.txt`). Lógica en
+  `discover_lote.py`.
 - Sub-pestaña **Git Exposed** — dado que `/.git/` está expuesto, descarga y parsea objetos
   git (commits, trees, blobs) con `dulwich` (sin instalar git). Vista de **Commits**,
   **Files** (árbol del commit elegido), **Diff** (unidiff vs parent), **Scan** (detecta

@@ -1,0 +1,95 @@
+# Rutas típicas de una API: versiones, documentación (swagger/openapi), GraphQL y
+# endpoints de estado. Lista propia de mirador, chica a propósito. La usa el
+# Discover por lotes para los hosts que parecen API.
+# Raíces y versiones
+api
+api/v1
+api/v2
+api/v3
+v1
+v2
+v3
+rest
+rest/v1
+# Documentación / especificación
+swagger
+swagger.json
+swagger.yaml
+swagger-ui
+swagger-ui.html
+swagger-ui/index.html
+swagger/index.html
+swagger/v1/swagger.json
+api/swagger.json
+api/swagger-ui.html
+api-docs
+v2/api-docs
+v3/api-docs
+api/docs
+docs
+redoc
+openapi
+openapi.json
+openapi.yaml
+api/openapi.json
+.well-known/openapi.json
+api.json
+spec
+schema
+api/schema
+# GraphQL
+graphql
+graphiql
+api/graphql
+v1/graphql
+graphql/console
+playground
+altair
+# Estado / salud / métricas
+health
+healthz
+healthcheck
+api/health
+status
+api/status
+ping
+ready
+readiness
+liveness
+version
+api/version
+info
+metrics
+prometheus
+actuator
+actuator/health
+actuator/info
+actuator/env
+actuator/mappings
+# Descubrimiento / auth
+.well-known/openid-configuration
+.well-known/oauth-authorization-server
+.well-known/jwks.json
+.well-known/security.txt
+oauth
+oauth/token
+token
+auth
+login
+# Recursos comunes
+users
+user
+me
+api/me
+api/users
+account
+accounts
+admin
+api/admin
+config
+api/config
+settings
+debug
+internal
+private
+test

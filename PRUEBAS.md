@@ -2116,3 +2116,59 @@ todos los issues y deja el historial). **No** hice click en la interfaz.
 - **ISS-1.** Si querés **volver a escanear** el historial viejo después de limpiar (por ejemplo, tras
   agregar detectores nuevos), hoy no hay botón para eso. Se puede sumar un "Re-scan history".
 
+---
+
+## Discovery — Batch from Scope (Discover de todos los dominios importados)
+
+**Qué hace:** en **Discovery > Discover** hay una sección plegable nueva, **Batch from Scope**.
+- **Load targets from Scope** arma la lista de objetivos desde tus reglas de *include*:
+  - host exacto (`app.site.com`) → `https://app.site.com/` (o el esquema/puerto que viste en el historial);
+  - comodín (`*.site.com`) → el dominio raíz **+ los subdominios que ya aparecen en tu historial**.
+    No adivina subdominios: si todavía no navegaste ninguno, solo usa la raíz y lo avisa abajo;
+  - lo que cae en una regla de *exclude* o es "solo ruta" (`/api`) queda en **Skipped** con el motivo.
+- Cada objetivo tiene un perfil **Web** o **API**, con la columna **Why** que explica por qué:
+  - **API** si el host tiene `api`, `graphql`, `gql`, `rest`... como parte del nombre (`api.site.com`, `site-api.com`),
+    si la regla apunta a `/api`, `/v1`, `/graphql`, o si 60% o más de sus respuestas en el historial son JSON (mínimo 3);
+  - si no, **Web**. Lo cambiás a mano con **Set Web / Set API** sobre las filas tildadas.
+- **Web wordlist** (por defecto `common.txt`) y **API wordlist** (por defecto `api.txt`, lista nueva chica:
+  versiones, swagger/openapi, graphql, health, actuator, `.well-known`). Con
+  **+ hidden-files.txt** se suma esa lista a todos.
+- **Only rules that pay bounty** deja solo los objetivos de reglas marcadas "Pays".
+- **Start batch** corre los tildados **uno tras otro** con los ajustes del formulario de arriba
+  (Method, headers, status codes, recursión, Threads, Max per second). Los hits caen en la misma
+  tabla de siempre; el progreso dice `target 3/8 · URL · hechas/total`. **Stop** corta todo el lote.
+  Si un host no responde, se anota como `failed` y sigue con el próximo.
+
+**Pasos (con el objetivo local)**
+1. En **Scope**, agregá como include `127.0.0.1` (y si querés probar el perfil API, también
+   `http://127.0.0.1:5000/api`). Navegá un poco el objetivo con el Chrome del proxy.
+2. **Discovery > Discover** → abrí **Batch from Scope** → **Load targets from Scope**.
+   - [ ] Aparece la tabla con las bases, el perfil, el motivo, la regla, **Seen** y **Bounty**.
+   - [ ] La de `/api` sale como **API** ("scope path /api looks like an API").
+   - [ ] El contador dice "N targets selected · ~M requests".
+3. Destildá una fila: [ ] baja el contador. Tildá una **Web** → **Set API**: [ ] cambia a API con
+   "set by hand" y el contador se recalcula con la otra lista.
+4. Subí **Max per second** a algo bajo (ej. 20) y **Recursion** a 0 para la prueba → **Start batch**.
+   - [ ] El progreso avanza objetivo por objetivo y la tabla de abajo se llena.
+   - [ ] Al terminar: "finished: N hits ... · X/X targets".
+5. Probá **Stop** a mitad: [ ] "stopped ... · k/N targets".
+6. Con un CSV importado que tenga `*.algo.com` sin haber navegado subdominios: [ ] en **Skipped**
+   dice "wildcard: no subdomains seen in history yet, only the root domain is used".
+
+**Ojo con programas reales:** esto manda muchas peticiones a todos los hosts tildados. Antes de
+correrlo, mirá las reglas del programa (rate limit, si permiten fuzzing automático) y usá
+**Max per second**. Los objetivos salen solo de tus reglas de include y los directorios nuevos
+solo se exploran si siguen en scope.
+
+**Lo que probé yo:** tests de interfaz OK (367; 17 nuevos en `tests.test_discover_lote`, incluido un
+lote punta a punta contra servidores locales con un host caído en el medio y el Stop) y el armado de
+objetivos sobre una copia de solo lectura de tu base. **No** hice click en la interfaz (la tenías abierta
+y no la cerré).
+
+**Dudas**
+- **LOTE-1.** Los subdominios de un comodín salen solo del historial. Si querés que además los busque
+  (enumeración de subdominios por DNS / certificados), es otra fase aparte.
+- **LOTE-2.** El perfil es por host completo. Un host mixto (web en `/` y API en `/api`) sale como Web;
+  para fuzzear la API agregá la regla con la ruta (`https://site.com/api`) o usá **Set API**.
+- **LOTE-3.** Los objetivos no se guardan: se recalculan cada vez que apretás **Load targets from Scope**.
+

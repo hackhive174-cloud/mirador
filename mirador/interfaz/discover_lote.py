@@ -1,0 +1,166 @@
+# Discover por lotes desde el Scope: arma la lista de objetivos a partir de las reglas
+# de incluir y decide, para cada host, si parece una API o un sitio web (para elegir
+# la wordlist). Acá está solo la lógica (sin pantalla), para poder testearla.
+# La pantalla está en interfaz/discovery.py ("Batch from Scope").
+#
+# Qué objetivos salen de cada regla de incluir:
+#   - host exacto (app.site.com, https://app.site.com/api) -> uno: esa base.
+#   - comodín (*.site.com) -> el dominio raíz + cada subdominio YA VISTO en el historial.
+#     No se adivinan subdominios: solo se fuzzea lo que existe y conocés.
+#   - solo ruta (/api) -> ninguno (no dice qué host).
+# Todo se vuelve a pasar por scope.en_scope, así lo excluido queda afuera.
+
+import json
+import re
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from mirador.interfaz import scope
+
+WEB = "web"
+API = "api"
+PERFILES = {WEB: "Web", API: "API"}
+
+# Palabras en el nombre del host que delatan una API (api.site.com, site-api.com, gql.site.com)
+PALABRAS_API = {"api", "apis", "graphql", "gql", "rest", "rpc", "grpc"}
+# Rutas de regla que delatan una API (https://site.com/api, /v1, /graphql)
+RE_RUTA_API = re.compile(r"^/(api|apis|rest|graphql|gql|v\d+)(/|$)", re.I)
+MIN_VISTAS_JSON = 3     # con menos respuestas no se saca conclusión por el tipo
+PROPORCION_JSON = 0.6   # 60% o más de respuestas JSON -> API
+
+
+@dataclass
+class Objetivo:
+    base: str          # URL base que se fuzzea (termina en /)
+    host: str
+    perfil: str        # WEB o API
+    motivo: str        # por qué ese perfil (se muestra en pantalla)
+    regla: str         # la regla de incluir de la que salió
+    vistas: int = 0    # cuántas respuestas de ese host hay en el historial
+    bounty: object = None  # 1 paga, 0 no paga, None sin dato (de la regla)
+
+
+# ---------- Lo que dice el historial ----------
+
+def _es_json(resp_headers):
+    try:
+        pares = json.loads(resp_headers or "[]")
+    except ValueError:
+        return False
+    for nombre, valor in pares:
+        if str(nombre).lower() == "content-type":
+            v = str(valor).lower()
+            return "json" in v
+    return False
+
+
+def estadisticas_hosts(filas):
+    """filas: (url, resp_headers) del historial. Devuelve por host:
+    {"total", "json", "esquemas": {esquema: n}, "puertos": {puerto: n}}."""
+    est = {}
+    for url, resp_headers in filas:
+        try:
+            partes = urlsplit(url)
+            host = (partes.hostname or "").lower().rstrip(".")
+            puerto = partes.port
+        except ValueError:
+            continue
+        if not host or partes.scheme not in scope.PUERTOS:
+            continue
+        e = est.setdefault(host, {"total": 0, "json": 0, "esquemas": {}, "puertos": {}})
+        e["total"] += 1
+        e["json"] += _es_json(resp_headers)
+        e["esquemas"][partes.scheme] = e["esquemas"].get(partes.scheme, 0) + 1
+        clave = puerto or scope.PUERTOS[partes.scheme]
+        e["puertos"][(partes.scheme, clave)] = e["puertos"].get((partes.scheme, clave), 0) + 1
+    return est
+
+
+# ---------- API o web ----------
+
+def detectar_perfil(host, ruta="", est=None):
+    """Devuelve (perfil, motivo). Se mira, en orden: el nombre del host, la ruta de
+    la regla y qué tipo de respuestas dio ese host en el historial."""
+    etiquetas = set(re.split(r"[.-]", host.lower()))
+    palabra = next((p for p in sorted(PALABRAS_API) if p in etiquetas), None)
+    if palabra:
+        return API, f"host name contains '{palabra}'"
+    if ruta and RE_RUTA_API.match(ruta):
+        return API, f"scope path {ruta} looks like an API"
+    est = est or {}
+    total = est.get("total", 0)
+    if total >= MIN_VISTAS_JSON and est.get("json", 0) / total >= PROPORCION_JSON:
+        return API, f"{round(100 * est['json'] / total)}% JSON responses in history"
+    if total:
+        return WEB, f"mostly non-JSON responses in history ({total} seen)"
+    return WEB, "no traffic seen yet: assumed web"
+
+
+# ---------- Objetivos ----------
+
+def _netloc(host, esquema, puerto):
+    if puerto and puerto != scope.PUERTOS.get(esquema):
+        return f"{host}:{puerto}"
+    return host
+
+
+def _esquema_y_puerto(patron, est):
+    """El esquema y puerto de la base: los de la regla, o los más vistos en el historial,
+    o https por defecto."""
+    esquema, puerto = patron["esquema"], patron["puerto"]
+    if est and (not esquema or not puerto):
+        candidatos = [(n, ep) for ep, n in est["puertos"].items()
+                      if (not esquema or ep[0] == esquema) and (not puerto or ep[1] == puerto)]
+        if candidatos:
+            _, (esquema, puerto) = max(candidatos)
+    return esquema or "https", puerto
+
+
+def objetivos_desde_scope(preparadas, filas_historial=(), bounty_por_patron=None):
+    """Arma los objetivos del lote. preparadas: lo que devuelve scope.cargar().
+    filas_historial: (url, resp_headers) para ver hosts y tipos de respuesta.
+    Devuelve (objetivos, salteados): salteados es [(regla, motivo)] para mostrar."""
+    incluir, _ = preparadas
+    bounty_por_patron = bounty_por_patron or {}
+    est = estadisticas_hosts(filas_historial)
+    objetivos, salteados, vistas_base = [], [], set()
+
+    for texto, patron in incluir:
+        if not patron["host"]:
+            salteados.append((texto, "path-only rule: it does not say which host"))
+            continue
+        hosts = [patron["host"]]
+        if patron["comodin"]:
+            sufijo = "." + patron["host"]
+            hosts += sorted(h for h in est if h.endswith(sufijo))
+        agregados = 0
+        for host in hosts:
+            e = est.get(host)
+            esquema, puerto = _esquema_y_puerto(patron, e)
+            base = f"{esquema}://{_netloc(host, esquema, puerto)}{patron['ruta']}/"
+            if base in vistas_base:
+                continue
+            dentro, motivo = scope.explicar(base, preparadas)
+            if not dentro:
+                salteados.append((f"{texto} → {host}", motivo))
+                continue
+            vistas_base.add(base)
+            perfil, por_que = detectar_perfil(host, patron["ruta"], e)
+            objetivos.append(Objetivo(base, host, perfil, por_que, texto,
+                                      (e or {}).get("total", 0), bounty_por_patron.get(texto)))
+            agregados += 1
+        if patron["comodin"] and len(hosts) == 1 and agregados:
+            salteados.append((texto, "wildcard: no subdomains seen in history yet, "
+                                     "only the root domain is used"))
+    return objetivos, salteados
+
+
+def unir_listas(*listas):
+    """Junta varias wordlists sin repetir palabras, manteniendo el orden."""
+    vistas, salida = set(), []
+    for lista in listas:
+        for palabra in lista or ():
+            if palabra not in vistas:
+                vistas.add(palabra)
+                salida.append(palabra)
+    return salida
