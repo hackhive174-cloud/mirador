@@ -2086,3 +2086,33 @@ Las listas son las mismas de Discovery (se leen con el mismo código, no hay cop
 
 **Lo que probé yo:** tests de interfaz OK (incluye uno nuevo que verifica que las listas del menú
 existen y cargan). **No** hice click en la interfaz.
+
+---
+
+## Issues — Clear all y tacho por fila (como en History)
+
+**Qué hace:** en **Issues**, arriba a la derecha, hay un botón rojo **Clear all**, y cada fila
+tiene un tacho al final. Los dos piden confirmación antes de borrar.
+- **Clear all** borra **todos** los issues (también los ocultos por filtros o "Hide dismissed").
+- **No toca el historial:** las peticiones siguen en HTTP history.
+- Las peticiones ya revisadas **no se vuelven a escanear**, así que lo borrado no reaparece solo.
+  Solo el tráfico nuevo que navegues genera issues nuevos.
+
+**Pasos**
+1. Arrancá mirador y navegá un poco el objetivo local hasta tener varios issues.
+2. Click en el **tacho** de una fila → **Cancel**: [ ] no se borra nada.
+3. Tacho → **Delete**: [ ] desaparece esa fila y sale "Issue #N deleted". Si era la que tenías
+   abierta abajo, [ ] el detalle se vacía.
+4. **Clear all** → [ ] el aviso dice cuántos se van a borrar → **Delete**: [ ] la tabla queda vacía.
+5. Andá a **HTTP history**: [ ] las peticiones siguen ahí.
+6. Volvé a Issues sin navegar nada: [ ] sigue vacía (no re-escanea lo viejo).
+7. Navegá una página nueva del objetivo: [ ] aparecen issues solo de ese tráfico.
+8. Con Issues ya vacía, **Clear all**: [ ] avisa "There are no issues to clear".
+
+**Lo que probé yo:** tests de interfaz OK (350, incluye uno nuevo que verifica que Clear all borra
+todos los issues y deja el historial). **No** hice click en la interfaz.
+
+**Duda**
+- **ISS-1.** Si querés **volver a escanear** el historial viejo después de limpiar (por ejemplo, tras
+  agregar detectores nuevos), hoy no hay botón para eso. Se puede sumar un "Re-scan history".
+

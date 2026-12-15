@@ -610,6 +610,17 @@ def borrar_hallazgo(con, id_hallazgo) -> None:
     con.commit()
 
 
+def borrar_todos_hallazgos(con) -> int:
+    """Vacía la lista de Issues. Devuelve cuántos se borraron.
+    No toca el historial: las peticiones ya revisadas siguen marcadas como escaneadas,
+    así que lo borrado no reaparece solo; solo el tráfico nuevo genera hallazgos nuevos.
+    secure_delete porque la evidencia puede traer tokens."""
+    con.execute("PRAGMA secure_delete = ON")
+    borrados = con.execute("DELETE FROM hallazgos").rowcount
+    con.commit()
+    return borrados
+
+
 def contar_hallazgos(con) -> dict:
     """Devuelve cuántos hallazgos hay por severidad y el total:
     {"total": n, "high": n, "medium": n, "low": n, "info": n}."""

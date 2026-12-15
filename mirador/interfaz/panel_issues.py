@@ -34,9 +34,17 @@ COLUMNAS = [
     {"name": "estado", "label": "State", "field": "estado", "sortable": True},
     # Resultado de la prueba activa: "—" si la clase no se puede probar sola
     {"name": "prueba", "label": "Test", "field": "prueba", "sortable": True},
+    {"name": "borrar", "label": "", "field": "borrar"},
 ]
 
 COLORES_PRUEBA = {"confirmado": "text-red-700", "no-confirmado": "text-gray-600", "error": "text-amber-800"}
+
+# El tacho de cada fila (como en History). "@click.stop" para no abrir el detalle.
+CELDA_BORRAR = """
+<q-td :props="props" @click.stop="$parent.$emit('borrar', props.row.id)">
+    <q-icon name="delete_outline" color="grey-7" size="xs" />
+</q-td>
+"""
 
 CELDA_SEV = """
 <q-td :props="props">
@@ -127,6 +135,14 @@ class Issues:
                                                  on_change=self.dibujar_tabla)
             ui.space()
             self.resumen = ui.label("").classes("text-sm text-gray-600")
+            ui.button("Clear all", on_click=self.limpiar_todo).props("flat color=red")
+
+        # Confirmación compartida por "Clear all" y el tacho de cada fila (como en History)
+        with ui.dialog() as self.dialogo, ui.card():
+            self.dialogo_texto = ui.label("")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=lambda: self.dialogo.submit(False)).props("flat")
+                ui.button("Delete", on_click=lambda: self.dialogo.submit(True)).props("color=red")
 
         self.tabla = ui.table(
             columns=COLUMNAS, rows=[], row_key="id",
@@ -134,6 +150,8 @@ class Issues:
         ).classes("w-full cursor-pointer").props("dense flat bordered")
         self.tabla.add_slot("body-cell-severidad", CELDA_SEV)
         self.tabla.on("rowClick", lambda e: self.mostrar(e.args[1]["id"]))
+        self.tabla.add_slot("body-cell-borrar", CELDA_BORRAR)
+        self.tabla.on("borrar", lambda e: self.borrar_fila(e.args))
 
         # Detalle del hallazgo elegido (evidencia + acciones)
         with ui.card().classes("w-full").props("flat bordered"):
@@ -305,13 +323,61 @@ class Issues:
             db.borrar_hallazgo(con, id_hallazgo)
         finally:
             con.close()
+        self._limpiar_detalle()
+        ESCANEO.cambio()
+        self.sincronizar()
+
+    def _limpiar_detalle(self):
+        """Deja el panel de detalle vacío (se borró el hallazgo que se estaba viendo)."""
         self.detalle.clear()
         self.elegido = self.elegido_peticion = None
         self.boton_repeater.disable()
         self.boton_historial.disable()
         self.titulo.text = "Click an issue to see the detail"
+
+    async def confirmar(self, texto):
+        self.dialogo_texto.text = texto
+        return await self.dialogo
+
+    async def borrar_fila(self, id_hallazgo):
+        """Tacho de una fila: borra ese hallazgo (con confirmación)."""
+        if not await self.confirmar(f"Delete issue #{id_hallazgo}? This cannot be undone."):
+            return
+        con = db.conectar()
+        try:
+            db.borrar_hallazgo(con, id_hallazgo)
+        finally:
+            con.close()
+        if self.elegido == id_hallazgo:
+            self._limpiar_detalle()
         ESCANEO.cambio()
         self.sincronizar()
+        ui.notify(f"Issue #{id_hallazgo} deleted", type="positive")
+
+    async def limpiar_todo(self):
+        """Clear all: vacía Issues. El historial no se toca."""
+        con = db.conectar()
+        try:
+            total = db.contar_hallazgos(con)["total"]
+        finally:
+            con.close()
+        if total == 0:
+            ui.notify("There are no issues to clear")
+            return
+        texto = (f"{total} issues will be deleted, including the ones hidden by filters. "
+                 "The HTTP history is kept, and already scanned requests are not re-scanned. "
+                 "This cannot be undone.")
+        if not await self.confirmar(texto):
+            return
+        con = db.conectar()
+        try:
+            borrados = db.borrar_todos_hallazgos(con)
+        finally:
+            con.close()
+        self._limpiar_detalle()
+        ESCANEO.cambio()
+        self.sincronizar()
+        ui.notify(f"Issues cleared ({borrados})", type="positive")
 
     def cambiar_encendido(self, evento):
         con = db.conectar()

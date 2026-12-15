@@ -95,6 +95,16 @@ class TestTablaHallazgos(unittest.TestCase):
         db.borrar_hallazgo(self.con, hid)
         self.assertEqual(db.hallazgos(self.con), [])
 
+    def test_borrar_todos_no_toca_historial(self):
+        db.guardar_hallazgo(self.con, self.idp, "disclosure", "high", "AWS access key")
+        db.guardar_hallazgo(self.con, self.idp, "y", "info", "JWT")
+        self.assertEqual(db.borrar_todos_hallazgos(self.con), 2)
+        self.assertEqual(db.hallazgos(self.con), [])
+        # La petición sigue en el historial
+        self.assertEqual(db.contar(self.con)[0], 1)
+        # Vacío: no falla y devuelve 0
+        self.assertEqual(db.borrar_todos_hallazgos(self.con), 0)
+
     def test_contar_por_severidad(self):
         db.guardar_hallazgo(self.con, self.idp, "disclosure", "high", "AWS access key")
         db.guardar_hallazgo(self.con, self.idp, "x", "medium", "phpinfo() page")
