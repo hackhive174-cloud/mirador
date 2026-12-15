@@ -89,6 +89,34 @@ CREATE TABLE IF NOT EXISTS ajustes (
 #   misma firma y nombre = el mismo hallazgo (así /users/1001 y /users/1002 no generan dos).
 # UNIQUE(id_peticion, nombre): si una petición se escanea dos veces, el mismo
 # hallazgo no se duplica (se inserta con INSERT OR IGNORE).
+# Discover: el último lote (Batch from Scope) y las filas de la tabla de resultados, para
+# que sobrevivan a reiniciar la interfaz y el lote se pueda retomar donde quedó.
+ESQUEMA_DISCOVER_LOTE = """
+CREATE TABLE IF NOT EXISTS discover_lote (
+    orden    INTEGER PRIMARY KEY,
+    base     TEXT NOT NULL,
+    host     TEXT NOT NULL DEFAULT '',
+    perfil   TEXT NOT NULL DEFAULT 'web',
+    motivo   TEXT NOT NULL DEFAULT '',
+    regla    TEXT NOT NULL DEFAULT '',
+    vistas   INTEGER NOT NULL DEFAULT 0,
+    bounty   INTEGER,
+    estado   TEXT NOT NULL DEFAULT 'pending',
+    hechas   INTEGER NOT NULL DEFAULT 0,
+    total    INTEGER NOT NULL DEFAULT 0,
+    hits     INTEGER NOT NULL DEFAULT 0,
+    errores  INTEGER NOT NULL DEFAULT 0
+)
+"""
+ESQUEMA_DISCOVER_FILAS = """
+CREATE TABLE IF NOT EXISTS discover_filas (
+    n      INTEGER PRIMARY KEY,
+    datos  TEXT NOT NULL   -- JSON: la fila de la tabla de resultados (ver discovery.fila_tabla)
+)
+"""
+CLAVE_LOTE_CONFIG = "discover_lote_config"   # en ajustes: ajustes del lote (JSON)
+CLAVE_DISCOVER_PROGRESO = "discover_progreso"  # en ajustes: el último texto de progreso
+
 ESQUEMA_HALLAZGOS = """
 CREATE TABLE IF NOT EXISTS hallazgos (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,6 +160,8 @@ def conectar(ruta=RUTA_DB) -> sqlite3.Connection:
     con.execute(ESQUEMA_SCOPE)
     con.execute(ESQUEMA_SCOPE_FUERA)
     con.execute(ESQUEMA_HALLAZGOS)
+    con.execute(ESQUEMA_DISCOVER_LOTE)
+    con.execute(ESQUEMA_DISCOVER_FILAS)
     _agregar_columna(con, "origen", "TEXT NOT NULL DEFAULT 'proxy'")
     _agregar_columna(con, "marcada", "INTEGER NOT NULL DEFAULT 0")
     _agregar_columna(con, "intercepto", "TEXT NOT NULL DEFAULT ''")
@@ -475,6 +505,67 @@ def reiniciar_intercepto(con) -> None:
         "UPDATE peticiones SET intercepto = 'descartada'"
         " WHERE intercepto IN ('frenada', 'soltar', 'descartar')"
     )
+    con.commit()
+
+
+# ---------- Discover: lote y resultados persistentes ----------
+
+CAMPOS_LOTE = ("base", "host", "perfil", "motivo", "regla", "vistas", "bounty")
+CAMPOS_ESTADO = ("estado", "hechas", "total", "hits", "errores")
+
+
+def guardar_lote(con, objetivos, config) -> None:
+    """Reemplaza el lote guardado. objetivos: dicts con CAMPOS_LOTE (en orden de corrida).
+    config: dict JSON con los ajustes del lote (método, headers, listas...)."""
+    con.execute("DELETE FROM discover_lote")
+    for i, o in enumerate(objetivos):
+        con.execute(
+            f"INSERT INTO discover_lote (orden, {', '.join(CAMPOS_LOTE)}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (i, *(o.get(c) for c in CAMPOS_LOTE)),
+        )
+    con.execute("INSERT OR REPLACE INTO ajustes (clave, valor) VALUES (?, ?)",
+                (CLAVE_LOTE_CONFIG, json.dumps(config)))
+    con.commit()
+
+
+def actualizar_estado_lote(con, base, estado) -> None:
+    """Guarda el estado de un objetivo del lote (dict con CAMPOS_ESTADO)."""
+    con.execute(
+        "UPDATE discover_lote SET estado = ?, hechas = ?, total = ?, hits = ?, errores = ? WHERE base = ?",
+        (*(estado[c] for c in CAMPOS_ESTADO), base),
+    )
+    con.commit()
+
+
+def leer_lote(con):
+    """Devuelve (config, filas) del lote guardado; (None, []) si no hay ninguno."""
+    filas = [dict(f) for f in con.execute("SELECT * FROM discover_lote ORDER BY orden")]
+    if not filas:
+        return None, []
+    try:
+        config = json.loads(leer_ajuste(con, CLAVE_LOTE_CONFIG, "{}"))
+    except ValueError:
+        config = {}
+    return config, filas
+
+
+def borrar_lote(con) -> None:
+    con.execute("DELETE FROM discover_lote")
+    con.execute("DELETE FROM ajustes WHERE clave = ?", (CLAVE_LOTE_CONFIG,))
+    con.commit()
+
+
+def agregar_fila_discover(con, n, datos) -> None:
+    con.execute("INSERT OR REPLACE INTO discover_filas (n, datos) VALUES (?, ?)", (n, json.dumps(datos)))
+    con.commit()
+
+
+def filas_discover(con) -> list:
+    return [json.loads(f["datos"]) for f in con.execute("SELECT datos FROM discover_filas ORDER BY n")]
+
+
+def borrar_filas_discover(con) -> None:
+    con.execute("DELETE FROM discover_filas")
     con.commit()
 
 

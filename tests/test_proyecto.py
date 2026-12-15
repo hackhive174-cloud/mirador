@@ -57,6 +57,16 @@ class TestNuevoProyecto(unittest.TestCase):
         c = proyecto.contar(self.con)
         self.assertEqual((c["historial"], c["issues"], c["scope"], c["reglas"]), (0, 0, 2, 1))
 
+    def test_historial_borra_resultados_y_lote_de_discover(self):
+        db.agregar_fila_discover(self.con, 1, {"n": 1})
+        db.guardar_lote(self.con, [{"base": "https://a.com/", "host": "a.com", "perfil": "web",
+                                    "motivo": "", "regla": "", "vistas": 0, "bounty": None}], {})
+        proyecto.reiniciar(self.con, ["scope"])           # sin historial: quedan
+        self.assertEqual(len(db.filas_discover(self.con)), 1)
+        proyecto.reiniciar(self.con, ["historial"])
+        self.assertEqual(db.filas_discover(self.con), [])
+        self.assertEqual(db.leer_lote(self.con), (None, []))
+
     def test_solo_issues_deja_el_resto(self):
         proyecto.reiniciar(self.con, ["issues"])
         self.assertEqual(proyecto.contar(self.con),

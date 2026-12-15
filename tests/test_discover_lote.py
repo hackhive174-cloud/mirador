@@ -120,6 +120,51 @@ class TestEstados(unittest.TestCase):
         self.assertEqual(dl.fraccion_lote(estados), 1.5 / 4)
 
 
+class TestRetomar(unittest.TestCase):
+    def _f(self, base, estado, hits=0):
+        return {"base": base, "estado": estado, "hechas": 3, "total": 9, "hits": hits, "errores": 0}
+
+    def test_a_reanudar(self):
+        filas = [self._f("a", dl.HECHO), self._f("b", dl.FALLIDO), self._f("c", dl.CORRIENDO),
+                 self._f("d", dl.DETENIDO), self._f("e", dl.SIN_CORRER), self._f("f", dl.PENDIENTE)]
+        self.assertEqual(dl.a_reanudar(filas), ["c", "d", "e", "f"])
+
+    def test_estado_guardado(self):
+        self.assertEqual(dl.estado_guardado(self._f("x", dl.CORRIENDO))["estado"], dl.DETENIDO)
+        self.assertEqual(dl.estado_guardado(self._f("x", dl.HECHO))["estado"], dl.HECHO)
+
+    def test_resumen(self):
+        filas = [self._f("a", dl.HECHO, 2), self._f("b", dl.PENDIENTE), self._f("c", dl.FALLIDO, 1)]
+        self.assertEqual(dl.resumen_guardado(filas), "2/3 targets finished, 3 hits saved")
+
+
+class TestLoteEnBase(unittest.TestCase):
+    def test_guardar_leer_actualizar_borrar(self):
+        import tempfile
+        from pathlib import Path
+        from mirador.guardado import db
+        with tempfile.TemporaryDirectory() as d:
+            con = db.conectar(Path(d) / "p.db")
+            try:
+                self.assertEqual(db.leer_lote(con), (None, []))
+                obj = [{"base": "https://a.com/", "host": "a.com", "perfil": "api", "motivo": "m",
+                        "regla": "a.com", "vistas": 3, "bounty": 1}]
+                db.guardar_lote(con, obj, {"rps": 5})
+                config, filas = db.leer_lote(con)
+                self.assertEqual(config, {"rps": 5})
+                self.assertEqual((filas[0]["perfil"], filas[0]["estado"]), ("api", "pending"))
+                db.actualizar_estado_lote(con, "https://a.com/", {"estado": "done", "hechas": 9,
+                                                                  "total": 9, "hits": 2, "errores": 0})
+                self.assertEqual(db.leer_lote(con)[1][0]["hits"], 2)
+                db.agregar_fila_discover(con, 1, {"n": 1, "url": "u"})
+                self.assertEqual(db.filas_discover(con), [{"n": 1, "url": "u"}])
+                db.borrar_lote(con)
+                db.borrar_filas_discover(con)
+                self.assertEqual((db.leer_lote(con), db.filas_discover(con)), ((None, []), []))
+            finally:
+                con.close()
+
+
 class TestUrlsVistas(unittest.TestCase):
     def test_trae_url_y_headers_sin_websocket_ni_pendientes(self):
         import tempfile
@@ -184,15 +229,98 @@ def _servidor(rutas):
 
 class TestCorrerLote(unittest.TestCase):
     def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from mirador.guardado import db
+        self.db = db
         self.api = _servidor({"swagger.json"})
         self.web = _servidor({"admin"})
         b = discovery.BUSQUEDA
         b.corriendo, b.detener, b.filas = True, False, []
+        # correr_lote guarda su estado en la base: que sea una temporal, nunca la real
+        self.dir = tempfile.TemporaryDirectory()
+        ruta = Path(self.dir.name) / "p.db"
+        conectar_real = db.conectar
+        self.conectar = lambda: conectar_real(ruta)
+        self.parche = mock.patch.object(db, "conectar", lambda *a: conectar_real(ruta))
+        self.parche.start()
 
     def tearDown(self):
+        self.parche.stop()
+        self.dir.cleanup()
         for s in (self.api, self.web):
             s.shutdown()
             s.server_close()
+
+    def _guardar_lote(self, bases):
+        con = self.conectar()
+        try:
+            self.db.guardar_lote(con, [{"base": b, "host": "h", "perfil": "web", "motivo": "",
+                                        "regla": "r", "vistas": 0, "bounty": None} for b in bases], {})
+        finally:
+            con.close()
+
+    def _lote_en_base(self):
+        con = self.conectar()
+        try:
+            return {f["base"]: f for f in self.db.leer_lote(con)[1]}, self.db.filas_discover(con)
+        finally:
+            con.close()
+
+    def test_guarda_estado_y_filas_en_la_base(self):
+        ids = iter(range(1, 100))
+        api = f"http://127.0.0.1:{self.api.server_port}/"
+        web = f"http://127.0.0.1:{self.web.server_port}/"
+        self._guardar_lote([api, web])
+        with mock.patch.object(discovery.http_crudo, "guardar_resultado", lambda *a: next(ids)):
+            asyncio.run(discovery.correr_lote(
+                [(api, ["swagger.json"]), (web, ["admin"])], "GET", [],
+                descubrir.parsear_codigos("200"), max_profundidad=0, concurrencia=1, rps=0,
+                permitir=lambda url: True))
+        lote, filas = self._lote_en_base()
+        self.assertEqual({b: (f["estado"], f["hits"]) for b, f in lote.items()},
+                         {api: (dl.HECHO, 1), web: (dl.HECHO, 1)})
+        self.assertEqual(sorted(f["objetivo"] for f in filas), sorted([api, web]))
+
+    def test_retomar_saltea_terminados_y_no_duplica(self):
+        """Simula un corte: el 1º terminó, el 2º quedó "running" (la app se cerró)."""
+        ids = iter(range(1, 100))
+        api = f"http://127.0.0.1:{self.api.server_port}/"
+        web = f"http://127.0.0.1:{self.web.server_port}/"
+        self._guardar_lote([api, web])
+        guardar = mock.patch.object(discovery.http_crudo, "guardar_resultado", lambda *a: next(ids))
+        with guardar:
+            asyncio.run(discovery.correr_lote(
+                [(api, ["swagger.json"]), (web, ["admin"])], "GET", [],
+                descubrir.parsear_codigos("200"), max_profundidad=0, concurrencia=1, rps=0,
+                permitir=lambda url: True))
+        con = self.conectar()
+        try:
+            self.db.actualizar_estado_lote(con, web, {"estado": dl.CORRIENDO, "hechas": 1,
+                                                      "total": 9, "hits": 1, "errores": 0})
+        finally:
+            con.close()
+        # "Reinicio": la memoria se pierde y se restaura de la base
+        b = discovery.BUSQUEDA
+        b.filas, b.estados, b.restaurada, b.corriendo = [], {}, False, False
+        discovery.restaurar_busqueda()
+        self.assertEqual(len(b.filas), 2)
+        self.assertEqual(b.estados[web]["estado"], dl.DETENIDO)   # running -> stopped al volver
+        lote, _ = self._lote_en_base()
+        faltan = dl.a_reanudar(list(lote.values()))
+        self.assertEqual(faltan, [web])
+        b.corriendo = True
+        with guardar:
+            asyncio.run(discovery.correr_lote(
+                [(web, ["admin"])], "GET", [], descubrir.parsear_codigos("200"), max_profundidad=0,
+                concurrencia=1, rps=0, permitir=lambda url: True,
+                estados_previos={f["base"]: dl.estado_guardado(f) for f in lote.values()}))
+        lote, filas = self._lote_en_base()
+        self.assertEqual({bs: f["estado"] for bs, f in lote.items()}, {api: dl.HECHO, web: dl.HECHO})
+        # El hit del 2º no quedó repetido en la tabla, el del 1º sigue
+        self.assertEqual(sorted(f["objetivo"] for f in b.filas), sorted([api, web]))
+        self.assertEqual(sorted(f["objetivo"] for f in filas), sorted([api, web]))
+        self.assertEqual(b.fraccion, 1.0)
 
     def test_recorre_todos_y_sigue_si_uno_falla(self):
         ids = iter(range(1, 100))

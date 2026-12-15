@@ -14,7 +14,7 @@ from nicegui import background_tasks, ui
 
 from mirador.guardado import db
 from mirador.interfaz import escaner, http_crudo, pruebas_activas, revisar
-from mirador.interfaz.comun import confirmar_fuera_scope
+from mirador.interfaz.comun import confirmar_fuera_scope, ver_peticion_respuesta
 
 CLAVE_ENCENDIDO = "escaner_encendido"  # interruptor on/off, guardado en "ajustes"
 INTERVALO = 2.0   # segundos entre pasadas del bucle
@@ -227,6 +227,16 @@ class Issues:
                 ui.label("Evidence").classes("text-xs text-gray-500 mt-2")
                 ui.label(f["evidencia"]).classes("text-xs font-mono text-gray-700 break-all")
             self._seccion_prueba(f)
+            # La petición y la respuesta completas acá mismo (sin ir al HTTP history)
+            con = db.conectar()
+            try:
+                fila = db.obtener(con, f["id_peticion"])
+            finally:
+                con.close()
+            if fila is not None:
+                ver_peticion_respuesta(fila)
+            else:
+                ui.label("The request is no longer in the history.").classes("text-xs text-gray-500")
             with ui.row().classes("items-center gap-2 mt-2"):
                 ui.label("State:").classes("text-sm")
                 ui.select(ESTADOS, value=f["estado"],

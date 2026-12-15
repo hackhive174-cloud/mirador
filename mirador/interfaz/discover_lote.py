@@ -211,3 +211,33 @@ def fraccion_lote(estados):
     if not estados:
         return 0.0
     return sum(1.0 if e["estado"] in TERMINADOS else avance(e) for e in estados) / len(estados)
+
+
+# ---------- Retomar un lote cortado (reinicio de la app o Stop) ----------
+# El lote se guarda en la base (discover_lote) a medida que avanza. Al volver:
+#   - done / failed: no se repiten (sus hits ya están guardados);
+#   - pending / not run: se corren;
+#   - running (la app se cerró en el medio) / stopped: se corren DESDE EL PRINCIPIO de
+#     ese objetivo. Lo que ya habían encontrado queda guardado y no se pierde.
+REANUDABLES = {PENDIENTE, CORRIENDO, DETENIDO, SIN_CORRER}
+
+
+def a_reanudar(filas):
+    """Las bases (en orden) que faltan terminar de un lote guardado."""
+    return [f["base"] for f in filas if f["estado"] in REANUDABLES]
+
+
+def estado_guardado(fila):
+    """El estado (como en BUSQUEDA.estados) de una fila guardada. Lo que quedó "running"
+    es porque la app se cerró en el medio: se muestra como "stopped"."""
+    e = {c: fila[c] for c in ("estado", "hechas", "total", "hits", "errores")}
+    if e["estado"] == CORRIENDO:
+        e["estado"] = DETENIDO
+    return e
+
+
+def resumen_guardado(filas):
+    """Texto para el aviso de lote sin terminar."""
+    terminados = sum(1 for f in filas if f["estado"] not in REANUDABLES)
+    hits = sum(f["hits"] for f in filas)
+    return f"{terminados}/{len(filas)} targets finished, {hits} hits saved"

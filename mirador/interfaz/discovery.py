@@ -5,6 +5,7 @@
 # Historial y en el Sitemap sin llenarlos con miles de 404.
 # Click en un hallazgo -> abajo de la tabla se ve su respuesta (HTML dibujado, JSON formateado...).
 
+import asyncio
 import html
 
 import httpx
@@ -12,7 +13,7 @@ from nicegui import background_tasks, ui
 
 from mirador.guardado import db
 from mirador.interfaz import descubrir, discover_lote, http_crudo, revisar, scope
-from mirador.interfaz.comun import caja_texto, confirmar_fuera_scope
+from mirador.interfaz.comun import caja_texto, confirmar_fuera_scope, ver_peticion_respuesta
 
 COLUMNAS = [
     {"name": "n", "label": "#", "field": "n", "sortable": True, "align": "left"},
@@ -126,6 +127,7 @@ class Busqueda:
         self.progreso = ""
         self.fraccion = 0.0  # avance general de 0 a 1 (la barra de progreso)
         self.estados = {}    # Batch from Scope: base -> estado del objetivo (discover_lote)
+        self.restaurada = False  # ya se trajo de la base lo guardado (restaurar_busqueda)
         self.version = 0     # sube con cada cambio: así una página sabe si tiene que redibujar
 
     def cambio(self):
@@ -161,6 +163,7 @@ async def correr_busqueda(base, palabras, metodo, headers, codigos, max_profundi
     finally:
         b.corriendo = False
         b.progreso = _resumen_final(b, estado)
+        _guardar_progreso(b.progreso)
         b.cambio()
 
 
@@ -179,56 +182,110 @@ def _resumen_final(b, estado, extra=""):
 
 def _guardar_hallazgo(b, metodo, headers):
     """Devuelve el al_hallazgo de explorar: guarda la ruta encontrada en la base y la
-    suma a la tabla compartida. Lo usan la búsqueda simple y la por lotes."""
+    suma a la tabla compartida (también guardada, para que sobreviva a reiniciar).
+    Lo usan la búsqueda simple y la por lotes (que pasa "objetivo": de qué base salió)."""
 
-    def al_hallazgo(hallazgo, r):
+    def al_hallazgo(hallazgo, r, objetivo=None):
         id_peticion = http_crudo.guardar_resultado(metodo, hallazgo["url"], headers, r["status"],
                                                    r["headers"], r["content"], "discovery")
         # Lo público por diseño (reCAPTCHA, pk_...) no se taggea: es ruido
         peor_real = revisar.peor(hallazgo["revision"], incluir_publicos=False)
-        if peor_real:
-            # Tag para encontrarlas también en el HTTP history (buscar "disclosure")
-            con = db.conectar()
-            try:
+        n = max((f["n"] for f in b.filas), default=0) + 1
+        fila = fila_tabla(n, id_peticion, hallazgo)
+        if objetivo:
+            fila["objetivo"] = objetivo
+        con = db.conectar()
+        try:
+            if peor_real:
+                # Tag para encontrarlas también en el HTTP history (buscar "disclosure")
                 db.guardar_nota_tags(con, id_peticion, "", f"disclosure:{peor_real}")
-            finally:
-                con.close()
-        b.filas.append(fila_tabla(len(b.filas) + 1, id_peticion, hallazgo))
+            db.agregar_fila_discover(con, n, fila)
+        finally:
+            con.close()
+        b.filas.append(fila)
         b.cambio()
 
     return al_hallazgo
 
 
+def _guardar_progreso(texto):
+    con = db.conectar()
+    try:
+        db.guardar_ajuste(con, db.CLAVE_DISCOVER_PROGRESO, texto)
+    finally:
+        con.close()
+
+
+def _guardar_estado_objetivo(base, e):
+    con = db.conectar()
+    try:
+        db.actualizar_estado_lote(con, base, e)
+    finally:
+        con.close()
+
+
+GUARDAR_CADA = 2.0  # segundos: cada cuánto se guarda el avance del objetivo en curso
+
+
 async def correr_lote(trabajos, metodo, headers, codigos, max_profundidad, concurrencia, rps,
-                      permitir):
+                      permitir, estados_previos=None):
     """Batch from Scope: corre explorar() sobre cada (base, palabras), uno tras otro,
     con los mismos ajustes. Llena la misma BUSQUEDA (misma tabla, mismo Stop).
-    Si un host falla entero (no resuelve, se cae), se anota y se sigue con el próximo."""
+    Si un host falla entero (no resuelve, se cae), se anota y se sigue con el próximo.
+    El estado de cada objetivo se guarda en la base (discover_lote) mientras avanza:
+    si la app se cierra, el lote se retoma desde "Resume" (ver discover_lote.a_reanudar).
+    estados_previos: al retomar, el estado de TODOS los objetivos del lote (los ya
+    terminados se muestran tal cual; trabajos trae solo los que faltan)."""
     b = BUSQUEDA
     guardar = _guardar_hallazgo(b, metodo, headers)
     totales = {"hechas": 0, "total": 0, "errores": 0, "hallazgos": 0, "comodines": 0}
     fallidos, hechos = [], 0
-    b.estados = {base: discover_lote.nuevo_estado() for base, _ in trabajos}
-    b.fraccion = 0.0
+    if estados_previos:
+        b.estados = {base: dict(e) for base, e in estados_previos.items()}
+    else:
+        b.estados = {base: discover_lote.nuevo_estado() for base, _ in trabajos}
+    orden = list(b.estados)
+    for base, _ in trabajos:  # los que se corren (o se vuelven a correr) arrancan de cero
+        b.estados[base] = discover_lote.nuevo_estado()
+    b.fraccion = discover_lote.fraccion_lote(b.estados.values())
     b.cambio()
+    reloj = asyncio.get_running_loop().time
     try:
         async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=15.0) as cliente:
-            for i, (base, palabras) in enumerate(trabajos, 1):
+            for base, palabras in trabajos:
                 if b.detener:
                     break
+                i = orden.index(base) + 1
                 e = b.estados[base]
+                # Si se vuelve a correr (retomar), sus hits viejos salen de la tabla: los
+                # va a encontrar de nuevo. Siguen en el HTTP history.
+                viejas = [f for f in b.filas if f.get("objetivo") == base]
+                if viejas:
+                    b.filas = [f for f in b.filas if f.get("objetivo") != base]
+                    con = db.conectar()
+                    try:
+                        db.borrar_filas_discover(con)
+                        for f in b.filas:
+                            db.agregar_fila_discover(con, f["n"], f)
+                    finally:
+                        con.close()
                 e["estado"] = discover_lote.CORRIENDO
+                _guardar_estado_objetivo(base, e)
                 b.cambio()
+                ultimo = {"t": reloj()}
 
-                def al_hallazgo(hallazgo, r, e=e):
+                def al_hallazgo(hallazgo, r, e=e, base=base):
                     e["hits"] += 1
-                    guardar(hallazgo, r)
+                    guardar(hallazgo, r, objetivo=base)
 
-                def al_progreso(hechas, total, errores, i=i, base=base, e=e):
+                def al_progreso(hechas, total, errores, i=i, base=base, e=e, ultimo=ultimo):
                     extra = f" · {errores} errors" if errores else ""
-                    b.progreso = f"target {i}/{len(trabajos)} · {base} · {hechas}/{total}{extra}"
+                    b.progreso = f"target {i}/{len(orden)} · {base} · {hechas}/{total}{extra}"
                     e["hechas"], e["total"], e["errores"] = hechas, total, errores
                     b.fraccion = discover_lote.fraccion_lote(b.estados.values())
+                    if reloj() - ultimo["t"] >= GUARDAR_CADA:
+                        ultimo["t"] = reloj()
+                        _guardar_estado_objetivo(base, e)
                     b.cambio()
 
                 try:
@@ -241,24 +298,48 @@ async def correr_lote(trabajos, metodo, headers, codigos, max_profundidad, concu
                 except Exception:  # un host roto no corta el lote entero
                     fallidos.append(base)
                     e["estado"] = discover_lote.FALLIDO
+                    _guardar_estado_objetivo(base, e)
                     continue
                 e["estado"] = discover_lote.DETENIDO if b.detener else discover_lote.HECHO
+                _guardar_estado_objetivo(base, e)
                 hechos += 1
                 for clave in totales:
                     totales[clave] += estado.get(clave, 0)
     finally:
         b.corriendo = False
-        for e in b.estados.values():  # lo que quedó a medias o sin arrancar por el Stop
+        for base, e in b.estados.items():  # lo que quedó a medias o sin arrancar por el Stop
             if e["estado"] == discover_lote.CORRIENDO:
                 e["estado"] = discover_lote.DETENIDO
+                _guardar_estado_objetivo(base, e)
             elif e["estado"] == discover_lote.PENDIENTE:
                 e["estado"] = discover_lote.SIN_CORRER
+                _guardar_estado_objetivo(base, e)
         b.fraccion = discover_lote.fraccion_lote(b.estados.values())
         extra = f" · {hechos}/{len(trabajos)} targets"
         if fallidos:
             extra += f" · failed: {', '.join(fallidos)}"
         b.progreso = _resumen_final(b, totales, extra)
+        _guardar_progreso(b.progreso)
         b.cambio()
+
+
+def restaurar_busqueda():
+    """Al arrancar la interfaz: trae de la base la tabla de resultados, el último
+    progreso y el estado del último lote (si no hay nada corriendo). Una vez por proceso."""
+    b = BUSQUEDA
+    if b.restaurada or b.corriendo:
+        return
+    b.restaurada = True
+    con = db.conectar()
+    try:
+        b.filas = db.filas_discover(con)
+        b.progreso = db.leer_ajuste(con, db.CLAVE_DISCOVER_PROGRESO, "")
+        _, filas_lote = db.leer_lote(con)
+    finally:
+        con.close()
+    b.estados = {f["base"]: discover_lote.estado_guardado(f) for f in filas_lote}
+    b.fraccion = discover_lote.fraccion_lote(b.estados.values())
+    b.cambio()
 
 
 class Discovery:
@@ -268,6 +349,7 @@ class Discovery:
         self.version_vista = -1  # qué versión de BUSQUEDA muestra esta página
         self._repo = {}        # listas del repo (common, hidden, api): se leen la 1ª vez que se usan
         self.lote = []         # objetivos del Batch from Scope (discover_lote.Objetivo)
+        self._corria = False   # para notar cuando una búsqueda termina (ver sincronizar)
         self._bajadas = {}     # nombre de SecLists -> palabras (ya bajadas o leídas de datos/listas/)
 
         ui.label(
@@ -348,6 +430,9 @@ class Discovery:
         self.fila_otra.set_visibility(False)
         self.contar()
 
+        # Lo guardado de antes (tabla de resultados y último lote) vuelve al abrir
+        restaurar_busqueda()
+        self.cargar_lote_guardado()
         # Esta página muestra la búsqueda compartida (aunque la hayas arrancado en otra)
         self.sincronizar()
         ui.timer(0.5, self.sincronizar)
@@ -363,6 +448,9 @@ class Discovery:
         self.barra_lote.value = b.fraccion
         self.barra_lote.set_visibility(bool(b.estados) and (b.corriendo or b.fraccion > 0))
         self.pintar_estados()
+        if not b.corriendo and self._corria:
+            self.actualizar_aviso_lote()   # terminó (o se cortó): ¿quedó algo para retomar?
+        self._corria = b.corriendo
         self.boton_iniciar.set_enabled(not b.corriendo)
         self.boton_lote.set_enabled(not b.corriendo)
         self.boton_detener_lote.set_enabled(b.corriendo)
@@ -452,7 +540,21 @@ class Discovery:
         con wordlist según el perfil (web o API). Usa los ajustes del formulario de arriba."""
         listas = {k: v for k, v in opciones_lista().items() if k not in (OTRA, PROPIA)}
         with ui.expansion("Batch from Scope", icon="playlist_play").classes("w-full").props(
-                "dense header-class=text-orange-700"):
+                "dense header-class=text-orange-700") as self.plegable_lote:
+            # Aviso de lote sin terminar (la app se cerró, o se apretó Stop): Resume / Discard
+            with ui.card().classes("w-full bg-amber-50").props("flat bordered") as self.aviso_lote:
+                with ui.row().classes("w-full items-center gap-3"):
+                    ui.icon("history").classes("text-amber-800")
+                    self.texto_aviso = ui.label("").classes("text-sm")
+                    ui.space()
+                    ui.button("Resume", icon="play_arrow", on_click=self.reanudar_lote).props(
+                        "color=orange size=sm")
+                    ui.button("Discard", on_click=self.descartar_lote).props("flat size=sm")
+                ui.label("Resume skips the finished targets and runs the rest with the saved settings "
+                         "and wordlists. A target that was cut in the middle starts again from its "
+                         "beginning (its hits so far stay in the HTTP history).").classes(
+                    "text-xs text-gray-600")
+            self.aviso_lote.set_visibility(False)
             ui.label(
                 "Builds targets from your Scope include rules: exact hosts as they are; wildcards "
                 "(*.site.com) as the root domain plus the subdomains already seen in your history "
@@ -612,6 +714,17 @@ class Discovery:
         permitir = lambda url: scope.en_scope(url, preparadas)
         if BUSQUEDA.corriendo:
             return
+        # El lote queda guardado en la base: si la app se cierra, se retoma con Resume
+        a_correr = {base for base, _ in trabajos}
+        con = db.conectar()
+        try:
+            db.borrar_filas_discover(con)
+            db.guardar_lote(con, [{
+                "base": o.base, "host": o.host, "perfil": o.perfil, "motivo": o.motivo,
+                "regla": o.regla, "vistas": o.vistas, "bounty": o.bounty,
+            } for o in elegidos if o.base in a_correr], self.config_lote())
+        finally:
+            con.close()
         b = BUSQUEDA
         b.corriendo, b.detener = True, False
         b.filas = []
@@ -626,6 +739,119 @@ class Discovery:
             concurrencia=int(self.concurrencia.value or 1), rps=self.rps.value or 0,
             permitir=permitir,
         ), name="discovery-lote")
+
+    # ---------- Lote guardado: Resume / Discard ----------
+
+    def config_lote(self):
+        """Los ajustes con los que se corre el lote (se guardan para poder retomarlo igual)."""
+        return {
+            "metodo": self.metodo.value, "headers": self.caja_headers.value or "",
+            "codigos": self.codigos.value, "profundidad": int(self.profundidad.value or 0),
+            "concurrencia": int(self.concurrencia.value or 1), "rps": self.rps.value or 0,
+            "lista_web": self.lista_web.value, "lista_api": self.lista_api.value,
+            "sumar_ocultos": bool(self.sumar_ocultos.value),
+        }
+
+    def cargar_lote_guardado(self):
+        """Muestra en la tabla del lote los objetivos del último lote guardado (si la tabla
+        está vacía) y prende el aviso si quedó algo sin terminar."""
+        con = db.conectar()
+        try:
+            _, filas = db.leer_lote(con)
+        finally:
+            con.close()
+        if filas and not self.lote:
+            self.lote = [discover_lote.Objetivo(f["base"], f["host"], f["perfil"], f["motivo"],
+                                                f["regla"], f["vistas"], f["bounty"]) for f in filas]
+            self.dibujar_lote()
+        self.actualizar_aviso_lote(filas)
+
+    def actualizar_aviso_lote(self, filas=None):
+        if filas is None:
+            con = db.conectar()
+            try:
+                _, filas = db.leer_lote(con)
+            finally:
+                con.close()
+        pendiente = bool(filas) and bool(discover_lote.a_reanudar(filas)) and not BUSQUEDA.corriendo
+        self.aviso_lote.set_visibility(pendiente)
+        if pendiente:
+            self.texto_aviso.text = f"Unfinished batch: {discover_lote.resumen_guardado(filas)}."
+            self.plegable_lote.value = True
+
+    async def reanudar_lote(self):
+        if BUSQUEDA.corriendo:
+            ui.notify("A discovery is already running", type="warning")
+            return
+        con = db.conectar()
+        try:
+            config, filas = db.leer_lote(con)
+        finally:
+            con.close()
+        bases = discover_lote.a_reanudar(filas)
+        if not bases:
+            ui.notify("Nothing left to resume", type="warning")
+            self.actualizar_aviso_lote(filas)
+            return
+        config = config or {}
+        # El formulario vuelve a mostrar los ajustes guardados (los que se usan)
+        self.metodo.value = config.get("metodo", "GET")
+        self.caja_headers.value = config.get("headers", "")
+        self.codigos.value = config.get("codigos", descubrir.CODIGOS_DEFECTO)
+        self.profundidad.value = config.get("profundidad", 2)
+        self.concurrencia.value = config.get("concurrencia", 10)
+        self.rps.value = config.get("rps", 0)
+        self.lista_web.value = config.get("lista_web", INCLUIDA)
+        self.lista_api.value = config.get("lista_api", APIS)
+        self.sumar_ocultos.value = config.get("sumar_ocultos", True)
+        self.lote = [discover_lote.Objetivo(f["base"], f["host"], f["perfil"], f["motivo"],
+                                            f["regla"], f["vistas"], f["bounty"]) for f in filas]
+        self.dibujar_lote()
+        try:
+            codigos = descubrir.parsear_codigos(self.codigos.value)
+        except ValueError as error:
+            ui.notify(str(error), type="warning")
+            return
+        perfil_de = {f["base"]: f["perfil"] for f in filas}
+        trabajos = []
+        for base in bases:
+            perfil = perfil_de[base]
+            fuente = self.lista_api.value if perfil == discover_lote.API else self.lista_web.value
+            if await self.preparar_palabras(fuente) is None:
+                return
+            palabras = self.palabras_de_perfil(perfil)
+            if palabras:
+                trabajos.append((base, palabras))
+        self.contar()
+        if not trabajos or BUSQUEDA.corriendo:
+            return
+        preparadas = scope.cargar()
+        permitir = lambda url: scope.en_scope(url, preparadas)
+        b = BUSQUEDA
+        b.corriendo, b.detener = True, False
+        b.progreso = f"resuming batch: {len(trabajos)} of {len(filas)} targets left..."
+        b.cambio()
+        self.aviso_lote.set_visibility(False)
+        self.sincronizar()
+        background_tasks.create(correr_lote(
+            trabajos, self.metodo.value, descubrir.leer_headers(self.caja_headers.value), codigos,
+            max_profundidad=int(self.profundidad.value or 0),
+            concurrencia=int(self.concurrencia.value or 1), rps=self.rps.value or 0,
+            permitir=permitir,
+            estados_previos={f["base"]: discover_lote.estado_guardado(f) for f in filas},
+        ), name="discovery-lote")
+
+    def descartar_lote(self):
+        """Olvida el lote guardado (los hits siguen en la tabla y en el HTTP history)."""
+        con = db.conectar()
+        try:
+            db.borrar_lote(con)
+        finally:
+            con.close()
+        BUSQUEDA.estados = {}
+        BUSQUEDA.cambio()
+        self.aviso_lote.set_visibility(False)
+        ui.notify("Saved batch discarded")
 
     # ---------- Vista previa ----------
 
@@ -677,9 +903,8 @@ class Discovery:
             else:
                 caja = caja_texto(editable=False, filas=20)
                 caja.value = texto
-            with ui.expansion("Response headers").classes("w-full"):
-                caja = caja_texto(editable=False, filas=8)
-                caja.value = http_crudo.headers_a_texto(fila["resp_headers"])
+            # Todo crudo (headers incluidos) acá mismo, sin tener que ir al HTTP history
+            ver_peticion_respuesta(fila)
 
     def mostrar_revision(self, revision):
         """Lo que la revisión encontró en esta respuesta, arriba de la vista previa."""
@@ -752,6 +977,11 @@ class Discovery:
             return
         b = BUSQUEDA
         b.corriendo, b.detener = True, False
+        con = db.conectar()
+        try:
+            db.borrar_filas_discover(con)
+        finally:
+            con.close()
         b.filas = []
         b.fraccion, b.estados = 0.0, {}
         b.progreso = "starting..."

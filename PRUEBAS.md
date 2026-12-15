@@ -2274,3 +2274,58 @@ click en la interfaz.
 - **CONF-1.** Si lo que querías era cambiar el tema del **Chrome del proxy** desde mirador, se puede sumar
   a esta ventana una opción que `mirador.bat` lea al abrir Chrome. Avisame.
 
+---
+
+## Discover / Issues — ver Request/Response sin ir al HTTP history + lote que se retoma
+
+### A. Request / Response en el mismo lugar
+**Qué cambió:** al elegir un hit en **Discover** o un issue en **Issues**, abajo aparece un plegable
+**Request / Response**, abierto, con la petición y la respuesta **crudas completas** (headers + body),
+igual que en el historial. Ya no hace falta **Show in HTTP history** (sigue estando, por si lo querés).
+En Discover reemplaza al viejo plegable "Response headers".
+
+**Pasos**
+1. Discover → click en un hit: [ ] abajo, después de la vista previa, está **Request / Response** abierto,
+   con los headers de la petición y de la respuesta. [ ] No te cambia de pestaña.
+2. Issues → click en un issue: [ ] debajo de Evidence/Test está **Request / Response** con todo.
+3. Plegalo y desplegalo: [ ] no navega a ningún lado.
+
+### B. La tabla de Discover y el lote sobreviven a reiniciar
+**Qué cambió:**
+- La **tabla de resultados** de Discover (simple o lote) se guarda en la base a medida que aparecen hits:
+  al reiniciar la interfaz vuelve igual, con el último texto de progreso. Se vacía al arrancar otra búsqueda.
+- El **lote** (Batch from Scope) se guarda al apretar Start batch (objetivos + ajustes + listas) y cada
+  objetivo guarda su estado al cambiar y cada 2 segundos mientras corre.
+- Al volver (o después de un **Stop**), en **Batch from Scope** aparece un aviso amarillo:
+  **"Unfinished batch: 3/8 targets finished, 12 hits saved."** con **Resume** y **Discard**.
+  - **Resume**: vuelve a poner en el formulario los ajustes guardados y corre **solo lo que faltaba**.
+    Los terminados (done/failed) no se repiten. El que se cortó en el medio **arranca de nuevo desde
+    su principio**: sus hits viejos salen de la tabla (los vuelve a encontrar) y siguen en el HTTP history.
+  - **Discard**: olvida el lote (la tabla de hits queda).
+- **Stop** ahora funciona como pausa: después podés **Resume**.
+- **New project** con historial tildado borra también esto.
+
+**Pasos**
+1. Batch from Scope con 3+ objetivos, **Max per second** bajo (ej. 5) → **Start batch**.
+2. Cuando el 1º esté **done** y el 2º **running**, cerrá la interfaz (Ctrl+C en su ventana negra) y abrila de nuevo.
+3. Discovery > Discover: [ ] la tabla de hits está como antes; [ ] **Batch from Scope** se abre solo,
+   con el aviso "Unfinished batch: 1/3 targets finished..."; [ ] la tabla de objetivos muestra el 1º **done**
+   y el 2º **stopped**.
+4. **Resume**: [ ] el progreso dice "resuming batch: 2 of 3 targets left"; [ ] el 1º no se vuelve a correr;
+   [ ] el 2º arranca de 0; [ ] al final todos **done** y el aviso desaparece.
+5. Repetí con **Stop** en vez de cerrar: [ ] aparece el aviso; **Resume** sigue.
+6. **Discard**: [ ] el aviso se va y no vuelve al recargar.
+7. Búsqueda simple (Start de arriba): [ ] la tabla se vacía y se llena con la nueva; recargá: [ ] sigue la nueva.
+
+**Lo que probé yo:** tests OK (384 de interfaz, 38 de motor). Nuevos: qué se retoma y qué no, el
+estado "running" que vuelve como "stopped", guardar/leer el lote en la base, un lote punta a punta que
+guarda su estado y sus hits, y un **corte simulado + Resume** que saltea el terminado y no duplica hits.
+También la migración sobre una copia de tu base (tablas nuevas, nada roto). **No** hice click en la interfaz.
+
+**Dudas**
+- **LOTE-4.** Retomar es **por objetivo**: el que se cortó a la mitad empieza otra vez desde su principio.
+  Para que siga desde la palabra exacta habría que guardar el avance de cada palabra (y de la recursión);
+  se puede, pero es bastante más complejo. Si los objetivos son muy grandes, avisame.
+- **LOTE-5.** Si el objetivo cortado se vuelve a correr, sus hits de antes quedan **dos veces en el HTTP
+  history** (la tabla de Discover no se duplica).
+

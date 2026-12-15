@@ -73,6 +73,12 @@ def reiniciar(con, partes) -> dict:
         con.execute("DELETE FROM scope_fuera")
     if REGLAS in partes:
         con.execute("DELETE FROM reglas")
+    if HISTORIAL in partes:
+        # Los resultados de Discover y su lote apuntan a peticiones del historial
+        con.execute("DELETE FROM discover_filas")
+        con.execute("DELETE FROM discover_lote")
+        con.execute("DELETE FROM ajustes WHERE clave IN (?, ?)",
+                    (db.CLAVE_LOTE_CONFIG, db.CLAVE_DISCOVER_PROGRESO))
     con.commit()
     if HISTORIAL in partes:
         db.borrar_todo(con)   # peticiones + VACUUM + vaciar el WAL (lo mismo que Clear all)
