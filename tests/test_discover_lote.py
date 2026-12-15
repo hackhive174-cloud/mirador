@@ -91,6 +91,35 @@ class TestObjetivos(unittest.TestCase):
         self.assertEqual(dl.objetivos_desde_scope(preparar([])), ([], []))
 
 
+class TestEstados(unittest.TestCase):
+    def _e(self, estado, hechas=0, total=0, hits=0, errores=0):
+        return {"estado": estado, "hechas": hechas, "total": total, "hits": hits, "errores": errores}
+
+    def test_avance(self):
+        self.assertEqual(dl.avance(dl.nuevo_estado()), 0.0)
+        self.assertEqual(dl.avance(self._e(dl.CORRIENDO, 25, 100)), 0.25)
+        self.assertEqual(dl.avance(self._e(dl.HECHO, 3, 100)), 1.0)
+        self.assertEqual(dl.avance(self._e(dl.FALLIDO)), 1.0)
+        # Nunca pasa de 1 aunque el total se quede atrás un instante
+        self.assertEqual(dl.avance(self._e(dl.CORRIENDO, 120, 100)), 1.0)
+
+    def test_etiquetas(self):
+        self.assertEqual(dl.etiqueta_estado(dl.nuevo_estado()), "pending")
+        self.assertEqual(dl.etiqueta_estado(self._e(dl.CORRIENDO, 50, 200, hits=1)), "running 25% · 1 hit")
+        self.assertEqual(dl.etiqueta_estado(self._e(dl.HECHO, hits=4, errores=2)), "done · 4 hits · 2 err")
+        self.assertEqual(dl.etiqueta_estado(self._e(dl.DETENIDO, hits=0)), "stopped · 0 hits")
+        self.assertEqual(dl.etiqueta_estado(self._e(dl.FALLIDO)), "failed")
+        self.assertEqual(dl.etiqueta_estado(self._e(dl.SIN_CORRER)), "not run")
+        for estado in (dl.PENDIENTE, dl.CORRIENDO, dl.HECHO, dl.FALLIDO, dl.DETENIDO, dl.SIN_CORRER):
+            self.assertIn(estado, dl.COLORES_ESTADO)
+
+    def test_fraccion_lote(self):
+        self.assertEqual(dl.fraccion_lote([]), 0.0)
+        estados = [self._e(dl.HECHO), self._e(dl.CORRIENDO, 50, 100), dl.nuevo_estado(),
+                   dl.nuevo_estado()]
+        self.assertEqual(dl.fraccion_lote(estados), 1.5 / 4)
+
+
 class TestUrlsVistas(unittest.TestCase):
     def test_trae_url_y_headers_sin_websocket_ni_pendientes(self):
         import tempfile
@@ -183,6 +212,12 @@ class TestCorrerLote(unittest.TestCase):
         self.assertFalse(b.corriendo)
         self.assertIn("finished", b.progreso)
         self.assertIn("targets", b.progreso)
+        # Estado por objetivo: los dos que responden "done" con 1 hit; el host roto no queda colgado
+        api, roto, web = (t[0] for t in trabajos)
+        self.assertEqual((b.estados[api]["estado"], b.estados[api]["hits"]), (dl.HECHO, 1))
+        self.assertEqual((b.estados[web]["estado"], b.estados[web]["hits"]), (dl.HECHO, 1))
+        self.assertIn(b.estados[roto]["estado"], (dl.HECHO, dl.FALLIDO))
+        self.assertEqual(b.fraccion, 1.0)
 
     def test_stop_corta_el_lote(self):
         discovery.BUSQUEDA.detener = True
@@ -193,6 +228,8 @@ class TestCorrerLote(unittest.TestCase):
         self.assertEqual(discovery.BUSQUEDA.filas, [])
         self.assertIn("stopped", discovery.BUSQUEDA.progreso)
         self.assertIn("0/1 targets", discovery.BUSQUEDA.progreso)
+        estado = next(iter(discovery.BUSQUEDA.estados.values()))["estado"]
+        self.assertEqual(estado, dl.SIN_CORRER)
 
 
 if __name__ == "__main__":

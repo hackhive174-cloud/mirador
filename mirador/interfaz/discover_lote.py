@@ -164,3 +164,50 @@ def unir_listas(*listas):
                 vistas.add(palabra)
                 salida.append(palabra)
     return salida
+
+
+# ---------- Estado de cada objetivo mientras corre el lote ----------
+# Un dict por objetivo: {"estado", "hechas", "total", "hits", "errores"}.
+# estado: pending -> running -> done | failed | stopped; los que no llegaron a
+# arrancar porque se apretó Stop quedan "not run".
+
+PENDIENTE, CORRIENDO, HECHO, FALLIDO, DETENIDO, SIN_CORRER = (
+    "pending", "running", "done", "failed", "stopped", "not run")
+COLORES_ESTADO = {PENDIENTE: "grey-6", CORRIENDO: "blue-7", HECHO: "green-7",
+                  FALLIDO: "red-7", DETENIDO: "orange-8", SIN_CORRER: "grey-5"}
+TERMINADOS = {HECHO, FALLIDO, DETENIDO, SIN_CORRER}
+
+
+def nuevo_estado():
+    return {"estado": PENDIENTE, "hechas": 0, "total": 0, "hits": 0, "errores": 0}
+
+
+def avance(e):
+    """Cuánto lleva un objetivo, de 0 a 1. El total puede crecer con la recursión,
+    así que la barra a veces retrocede un poco: es real, no un error."""
+    if e["estado"] in (HECHO, FALLIDO):
+        return 1.0
+    if not e["total"]:
+        return 0.0
+    return min(1.0, e["hechas"] / e["total"])
+
+
+def etiqueta_estado(e):
+    """Texto corto para la celda Status."""
+    hits = f"{e['hits']} hit" + ("" if e["hits"] == 1 else "s")
+    errores = f" · {e['errores']} err" if e["errores"] else ""
+    if e["estado"] == CORRIENDO:
+        return f"running {round(100 * avance(e))}% · {hits}"
+    if e["estado"] == HECHO:
+        return f"done · {hits}{errores}"
+    if e["estado"] == DETENIDO:
+        return f"stopped · {hits}"
+    return e["estado"]
+
+
+def fraccion_lote(estados):
+    """Avance general del lote, de 0 a 1: los terminados cuentan entero, el que
+    está corriendo cuenta por lo que lleva."""
+    if not estados:
+        return 0.0
+    return sum(1.0 if e["estado"] in TERMINADOS else avance(e) for e in estados) / len(estados)

@@ -2172,3 +2172,34 @@ y no la cerré).
   para fuzzear la API agregá la regla con la ruta (`https://site.com/api`) o usá **Set API**.
 - **LOTE-3.** Los objetivos no se guardan: se recalculan cada vez que apretás **Load targets from Scope**.
 
+---
+
+## Discovery — barra de progreso y Status por objetivo del lote
+
+**Qué hace:**
+- **Barra de progreso** naranja debajo de Start/Stop: aparece mientras corre una búsqueda (simple o
+  lote) y queda con el valor final al terminar. En el lote también hay una copia abajo de la tabla
+  de objetivos. Avanza por objetivo: los terminados cuentan entero, el que corre por lo que lleva.
+  Con recursión el total crece cuando aparece un directorio, así que puede **retroceder un poco**: es real.
+- **Columna Status** en la tabla de **Batch from Scope**, con chip de color:
+  - gris **pending** → azul **running 37% · 2 hits** (con barrita) → verde **done · 5 hits · 1 err**;
+  - rojo **failed** si el host no respondió en absoluto;
+  - naranja **stopped · N hits** el que cortaste con Stop; gris claro **not run** los que no llegaron a arrancar.
+- Una búsqueda simple nueva limpia los Status del último lote.
+
+**Pasos**
+1. Armá el lote como en la sección anterior (Load targets from Scope), con 2–3 objetivos,
+   **Recursion** 0 y **Max per second** bajo (ej. 10) para que se vea avanzar.
+2. **Start batch**: [ ] aparecen las dos barras; [ ] el primer objetivo pasa a azul "running X%"
+   con su barrita y los demás quedan "pending".
+3. [ ] Al terminar cada uno pasa a verde "done · N hits" y arranca el siguiente.
+4. Repetí y apretá **Stop** a mitad: [ ] el que corría queda naranja "stopped", [ ] los que faltaban
+   "not run", [ ] la barra queda donde llegó.
+5. Recargá el navegador durante un lote: [ ] la barra y los Status siguen (el lote vive en el servidor);
+   las filas aparecen después de **Load targets from Scope**.
+6. Corré una búsqueda simple (Start de arriba): [ ] la barra de arriba avanza; [ ] los Status del
+   lote se vacían.
+
+**Lo que probé yo:** tests de interfaz OK (370; nuevos: avance, etiquetas, avance general y el estado
+final de cada objetivo en el lote punta a punta, incluido Stop → "not run"). **No** hice click en la interfaz.
+

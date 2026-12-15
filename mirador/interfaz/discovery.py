@@ -36,7 +36,19 @@ COLUMNAS_LOTE = [
     {"name": "regla", "label": "Scope rule", "field": "regla", "sortable": True, "align": "left"},
     {"name": "vistas", "label": "Seen", "field": "vistas", "sortable": True},
     {"name": "bounty", "label": "Bounty", "field": "bounty", "sortable": True},
+    # Estado en el lote: chip de color + barrita mientras corre
+    {"name": "estado", "label": "Status", "field": "etiqueta", "align": "left",
+     "style": "min-width: 170px"},
 ]
+
+CELDA_ESTADO = """
+<q-td :props="props">
+    <q-chip v-if="props.row.etiqueta" dense square text-color="white" :color="props.row.color_estado"
+            :label="props.row.etiqueta" />
+    <q-linear-progress v-if="props.row.estado === 'running'" :value="props.row.avance"
+            color="blue-7" size="4px" rounded class="q-mt-xs" />
+</q-td>
+"""
 TEXTOS_BOUNTY = {1: "Pays", 0: "No bounty", None: "no data"}
 
 COLORES = {"high": "red-7", "medium": "orange-8", "low": "amber-9", "info": "blue-grey-5"}
@@ -112,6 +124,8 @@ class Busqueda:
         self.detener = False
         self.filas = []      # filas de la tabla (ver fila_tabla)
         self.progreso = ""
+        self.fraccion = 0.0  # avance general de 0 a 1 (la barra de progreso)
+        self.estados = {}    # Batch from Scope: base -> estado del objetivo (discover_lote)
         self.version = 0     # sube con cada cambio: así una página sabe si tiene que redibujar
 
     def cambio(self):
@@ -131,6 +145,7 @@ async def correr_busqueda(base, palabras, metodo, headers, codigos, max_profundi
     def al_progreso(hechas, total, errores):
         extra = f" · {errores} errors" if errores else ""
         b.progreso = f"{hechas}/{total}{extra}"
+        b.fraccion = min(1.0, hechas / total) if total else 0.0
         b.cambio()
 
     estado = None
@@ -190,18 +205,30 @@ async def correr_lote(trabajos, metodo, headers, codigos, max_profundidad, concu
     con los mismos ajustes. Llena la misma BUSQUEDA (misma tabla, mismo Stop).
     Si un host falla entero (no resuelve, se cae), se anota y se sigue con el próximo."""
     b = BUSQUEDA
-    al_hallazgo = _guardar_hallazgo(b, metodo, headers)
+    guardar = _guardar_hallazgo(b, metodo, headers)
     totales = {"hechas": 0, "total": 0, "errores": 0, "hallazgos": 0, "comodines": 0}
     fallidos, hechos = [], 0
+    b.estados = {base: discover_lote.nuevo_estado() for base, _ in trabajos}
+    b.fraccion = 0.0
+    b.cambio()
     try:
         async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=15.0) as cliente:
             for i, (base, palabras) in enumerate(trabajos, 1):
                 if b.detener:
                     break
+                e = b.estados[base]
+                e["estado"] = discover_lote.CORRIENDO
+                b.cambio()
 
-                def al_progreso(hechas, total, errores, i=i, base=base):
+                def al_hallazgo(hallazgo, r, e=e):
+                    e["hits"] += 1
+                    guardar(hallazgo, r)
+
+                def al_progreso(hechas, total, errores, i=i, base=base, e=e):
                     extra = f" · {errores} errors" if errores else ""
                     b.progreso = f"target {i}/{len(trabajos)} · {base} · {hechas}/{total}{extra}"
+                    e["hechas"], e["total"], e["errores"] = hechas, total, errores
+                    b.fraccion = discover_lote.fraccion_lote(b.estados.values())
                     b.cambio()
 
                 try:
@@ -213,12 +240,20 @@ async def correr_lote(trabajos, metodo, headers, codigos, max_profundidad, concu
                     )
                 except Exception:  # un host roto no corta el lote entero
                     fallidos.append(base)
+                    e["estado"] = discover_lote.FALLIDO
                     continue
+                e["estado"] = discover_lote.DETENIDO if b.detener else discover_lote.HECHO
                 hechos += 1
                 for clave in totales:
                     totales[clave] += estado.get(clave, 0)
     finally:
         b.corriendo = False
+        for e in b.estados.values():  # lo que quedó a medias o sin arrancar por el Stop
+            if e["estado"] == discover_lote.CORRIENDO:
+                e["estado"] = discover_lote.DETENIDO
+            elif e["estado"] == discover_lote.PENDIENTE:
+                e["estado"] = discover_lote.SIN_CORRER
+        b.fraccion = discover_lote.fraccion_lote(b.estados.values())
         extra = f" · {hechos}/{len(trabajos)} targets"
         if fallidos:
             extra += f" · failed: {', '.join(fallidos)}"
@@ -273,6 +308,10 @@ class Discovery:
                     self.boton_detener = ui.button("Stop", on_click=self.pedir_detener).props("flat")
                     self.boton_detener.disable()
                     self.progreso = ui.label("")
+                # Barra de avance general (búsqueda simple o lote entero)
+                self.barra = ui.linear_progress(value=0, show_value=False, size="8px").props(
+                    "color=orange rounded").classes("w-full")
+                self.barra.set_visibility(False)
 
         self._armar_lote()
 
@@ -319,6 +358,11 @@ class Discovery:
             return
         self.version_vista = b.version
         self.progreso.text = b.progreso
+        self.barra.value = b.fraccion
+        self.barra.set_visibility(b.corriendo or b.fraccion > 0)
+        self.barra_lote.value = b.fraccion
+        self.barra_lote.set_visibility(bool(b.estados) and (b.corriendo or b.fraccion > 0))
+        self.pintar_estados()
         self.boton_iniciar.set_enabled(not b.corriendo)
         self.boton_lote.set_enabled(not b.corriendo)
         self.boton_detener_lote.set_enabled(b.corriendo)
@@ -431,6 +475,7 @@ class Discovery:
                 columns=COLUMNAS_LOTE, rows=[], row_key="base", selection="multiple",
                 pagination={"rowsPerPage": 15, "sortBy": "base"}, on_select=self.contar_lote,
             ).classes("w-full").props("dense flat bordered")
+            self.tabla_lote.add_slot("body-cell-estado", CELDA_ESTADO)
             self.salteados = ui.label("").classes("text-xs text-gray-500 whitespace-pre-line")
             with ui.row().classes("items-center gap-2"):
                 ui.button("Set Web", on_click=lambda: self.cambiar_perfil(discover_lote.WEB)).props(
@@ -443,6 +488,10 @@ class Discovery:
                 self.boton_detener_lote = ui.button("Stop", on_click=self.pedir_detener).props(
                     "flat size=sm")
                 self.cuenta_lote = ui.label("Load the targets first").classes("text-sm text-gray-600")
+            # Avance del lote entero (la misma de arriba, repetida acá a la vista)
+            self.barra_lote = ui.linear_progress(value=0, show_value=False, size="8px").props(
+                "color=orange rounded").classes("w-full")
+            self.barra_lote.set_visibility(False)
 
     def cargar_lote(self):
         """Lee las reglas de Scope y el historial y arma la tabla de objetivos."""
@@ -473,8 +522,23 @@ class Discovery:
         } for o in visibles]
         bases = {f["base"] for f in self.tabla_lote.rows}
         self.tabla_lote.selected = [f for f in self.tabla_lote.selected if f["base"] in bases]
-        self.tabla_lote.update()
+        self.pintar_estados()
         self.contar_lote()
+
+    def pintar_estados(self):
+        """Pone en cada fila del lote su estado (del lote en curso o el último)."""
+        estados = BUSQUEDA.estados
+        for fila in self.tabla_lote.rows:
+            e = estados.get(fila["base"])
+            if e:
+                fila["estado"] = e["estado"]
+                fila["etiqueta"] = discover_lote.etiqueta_estado(e)
+                fila["color_estado"] = discover_lote.COLORES_ESTADO[e["estado"]]
+                fila["avance"] = discover_lote.avance(e)
+            else:
+                fila["estado"] = fila["etiqueta"] = fila["color_estado"] = ""
+                fila["avance"] = 0
+        self.tabla_lote.update()
 
     def cambiar_perfil(self, perfil):
         """Set Web / Set API: cambia a mano el perfil de los objetivos elegidos."""
@@ -551,6 +615,7 @@ class Discovery:
         b = BUSQUEDA
         b.corriendo, b.detener = True, False
         b.filas = []
+        b.fraccion, b.estados = 0.0, {}
         b.progreso = f"starting batch of {len(trabajos)} targets..."
         b.cambio()
         self.limpiar_vista()
@@ -688,6 +753,7 @@ class Discovery:
         b = BUSQUEDA
         b.corriendo, b.detener = True, False
         b.filas = []
+        b.fraccion, b.estados = 0.0, {}
         b.progreso = "starting..."
         b.cambio()
         self.limpiar_vista()
