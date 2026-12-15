@@ -74,7 +74,7 @@ Derivadas de SOLID, dichas en concreto para este proyecto (sin sobre-ingeniería
 
 ```powershell
 # Lógica de la interfaz
-.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_scope tests.test_decoder_comparer tests.test_intruder tests.test_integracion tests.test_edicion_interfaz tests.test_inspector tests.test_panel_reglas tests.test_descubrir tests.test_pretty tests.test_revisar tests.test_git_expuesto tests.test_repetidor tests.test_secretos tests.test_scope_csv tests.test_pruebas_activas tests.test_escaner tests.test_tecnologia tests.test_discover_lote -v
+.\.venv-interfaz\Scripts\python.exe -m unittest tests.test_scope tests.test_decoder_comparer tests.test_intruder tests.test_integracion tests.test_edicion_interfaz tests.test_inspector tests.test_panel_reglas tests.test_descubrir tests.test_pretty tests.test_revisar tests.test_git_expuesto tests.test_repetidor tests.test_secretos tests.test_scope_csv tests.test_pruebas_activas tests.test_escaner tests.test_tecnologia tests.test_discover_lote tests.test_proyecto -v
 
 # Motor
 .\.venv-motor\Scripts\python.exe -m unittest tests.test_reglas tests.test_edicion_motor tests.test_websocket_motor -v

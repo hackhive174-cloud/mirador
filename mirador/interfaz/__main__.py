@@ -19,6 +19,7 @@ from mirador.interfaz.git_expuesto import GitExpuesto
 from mirador.interfaz.historial import Historial
 from mirador.interfaz.interceptar import Intercept
 from mirador.interfaz.panel_issues import Issues
+from mirador.interfaz.panel_proyecto import boton_nuevo_proyecto
 from mirador.interfaz.panel_scope import PanelScope
 from mirador.interfaz.reglas import Reglas
 from mirador.interfaz.repetidor import Repetidor
@@ -98,8 +99,9 @@ def pagina():
                             for hoja, nombre in subs:
                                 ui.tab(hoja, nombre)
                         filas_sub[grupo] = fila
-            # Esquina superior derecha: switch de dark mode (recuerda la preferencia)
+            # Esquina superior derecha: New project (backup + borrar) y switch de dark mode
             with ui.row().classes("shrink-0 items-center gap-1 q-mt-xs"):
+                boton_nuevo_proyecto()
                 ui.icon("dark_mode").classes("text-sm")
                 ui.switch(value=(tema_guardado == "oscuro")).props("dense") \
                     .on_value_change(lambda e: cambiar_tema(e.value)) \

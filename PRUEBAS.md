@@ -2203,3 +2203,48 @@ y no la cerré).
 **Lo que probé yo:** tests de interfaz OK (370; nuevos: avance, etiquetas, avance general y el estado
 final de cada objetivo en el lote punta a punta, incluido Stop → "not run"). **No** hice click en la interfaz.
 
+---
+
+## New project — borrar todo y empezar de cero (con backup)
+
+**Qué hace:** arriba a la derecha, al lado del switch de dark mode, hay un botón **New project**.
+Abre una ventana con 4 tildes, todos marcados, con cuánto hay de cada cosa:
+- **HTTP history** (también WebSockets y los hits de Discover/Repeater/Intruder);
+- **Issues** (si el historial está tildado, este queda tildado y bloqueado: los issues apuntan a peticiones del historial);
+- **Scope rules** y el cuadro **"Outside mirador's reach"**;
+- **Match and replace rules**.
+
+**Back up and delete:**
+1. **Primero** copia la base entera a `datos/backups/mirador-AAAAMMDD-HHMMSS.db`. Si la copia falla, **no se borra nada**.
+2. Después borra lo tildado, pisando con ceros lo borrado, como el Clear all de History.
+3. Muestra dónde quedó el backup y cuánto borró de cada parte, con un botón **Reload** para ver todas las pestañas vacías.
+
+**Nunca se borran** los ajustes: dark mode, scanner on/off e Intercept on/off.
+
+Si hay un Discover corriendo, no deja abrirla: pedí Stop antes. Si había algo frenado en Intercept, el motor
+no lo envía (es el mismo comportamiento que ya tenía Clear all). El motor no se tocó.
+
+**Pasos**
+1. Con algo de historial, issues y reglas de Scope, apretá **New project**:
+   [ ] la ventana muestra los números de cada parte.
+2. Destildá **HTTP history**: [ ] **Issues** se puede destildar; volvé a tildar historial: [ ] Issues se tilda y bloquea.
+3. Destildá **Scope rules** (para conservar el programa) → **Back up and delete**:
+   [ ] dice "Done. Backup saved in: ...\datos\backups\mirador-....db" y lo borrado por parte.
+4. **Reload**: [ ] History, Issues y Discover vacíos; [ ] Scope conserva sus reglas; [ ] el dark mode sigue igual.
+5. Mirá la carpeta `datos\backups\`: [ ] está el archivo, del tamaño de la base anterior.
+6. Con un Discover corriendo, apretá **New project**: [ ] avisa "A discovery is running: stop it first".
+
+**Cómo volver atrás (restaurar un backup):** cerrá mirador (las dos ventanas negras), copiá el backup
+encima de `datos\mirador.db` (borrando antes `datos\mirador.db-wal` y `datos\mirador.db-shm` si existen)
+y volvé a abrir mirador.
+
+**Lo que probé yo:** tests OK (376 de interfaz, 6 nuevos en `tests.test_proyecto`: backup con todo adentro,
+dos backups que no se pisan, borrar todo conservando ajustes, historial arrastra issues, partes sueltas;
+38 de motor). **No** hice click en la interfaz.
+
+**Dudas**
+- **PROY-1.** La restauración es a mano (pasos de arriba). Si la querés como botón, se puede sumar,
+  pero hay que hacerlo con el motor apagado.
+- **PROY-2.** Los backups no se borran solos: van sumando en `datos/backups/`. Están fuera de git (datos/ está en .gitignore).
+- **PROY-3.** Si había un ataque del Intruder corriendo en otra pestaña, sus resultados nuevos siguen entrando al historial vacío.
+
