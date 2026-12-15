@@ -2248,3 +2248,29 @@ dos backups que no se pisan, borrar todo conservando ajustes, historial arrastra
 - **PROY-2.** Los backups no se borran solos: van sumando en `datos/backups/`. Están fuera de git (datos/ está en .gitignore).
 - **PROY-3.** Si había un ataque del Intruder corriendo en otra pestaña, sus resultados nuevos siguen entrando al historial vacío.
 
+---
+
+## Settings — rueda de configuración (Dark mode)
+
+**Qué hace:** el switch chiquito de dark mode de arriba a la derecha se reemplazó por una **rueda de
+Settings**, al lado de **New project**, como la tuerca de runa. Abre una ventana **Settings** con:
+- **Dark mode** (on/off). Se aplica al instante y se guarda en la base (ajustes): sigue igual al
+  reiniciar mirador y **New project** no lo borra.
+- Aclaración: es solo el **panel de mirador**. El **Chrome del proxy** no tiene el modo forzado por
+  mirador (lo revisé: ni `mirador.bat` ni el perfil `C:\mirador-chrome` tienen flags o tema oscuro).
+  Sigue su propia apariencia (`chrome://settings/appearance` → **Mode**) o el tema de Windows.
+
+**Pasos**
+1. Reiniciá la interfaz. Arriba a la derecha: [ ] está **New project** y al lado la rueda; [ ] ya no está el switch suelto.
+2. Rueda → apagá **Dark mode**: [ ] el panel pasa a claro al instante. **Close**.
+3. Recargá la página (F5): [ ] sigue en claro. Cerrá y abrí mirador: [ ] sigue en claro.
+4. Rueda → prendelo: [ ] vuelve a oscuro.
+5. Abrí el panel en dos pestañas, cambiá en una y abrí la rueda en la otra: [ ] el switch muestra el valor actual.
+
+**Lo que probé yo:** tests OK (377; nuevo: guardar/leer el tema y que sobrevive a New project). **No** hice
+click en la interfaz.
+
+**Duda**
+- **CONF-1.** Si lo que querías era cambiar el tema del **Chrome del proxy** desde mirador, se puede sumar
+  a esta ventana una opción que `mirador.bat` lea al abrir Chrome. Avisame.
+

@@ -67,5 +67,28 @@ class TestNuevoProyecto(unittest.TestCase):
         self.assertEqual(proyecto.contar(self.con)["historial"], 1)
 
 
+class TestPreferenciaTema(unittest.TestCase):
+    """La rueda de Settings guarda el Dark mode en ajustes y New project no lo borra."""
+
+    def test_guardar_leer_y_sobrevive_a_new_project(self):
+        from unittest import mock
+        from mirador.interfaz import panel_configuracion as conf
+        with tempfile.TemporaryDirectory() as d:
+            ruta = Path(d) / "p.db"
+            conectar_real = db.conectar   # el patch cambia db.conectar para todos
+            with mock.patch.object(conf.db, "conectar", lambda: conectar_real(ruta)):
+                self.assertFalse(conf.leer_oscuro())   # por defecto: claro
+                conf.guardar_oscuro(True)
+                self.assertTrue(conf.leer_oscuro())
+                con = conectar_real(ruta)
+                try:
+                    proyecto.nuevo_proyecto(con, proyecto.PARTES, Path(d) / "backups")
+                finally:
+                    con.close()
+                self.assertTrue(conf.leer_oscuro())
+                conf.guardar_oscuro(False)
+                self.assertFalse(conf.leer_oscuro())
+
+
 if __name__ == "__main__":
     unittest.main()

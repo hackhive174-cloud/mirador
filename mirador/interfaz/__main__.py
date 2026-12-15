@@ -19,6 +19,7 @@ from mirador.interfaz.git_expuesto import GitExpuesto
 from mirador.interfaz.historial import Historial
 from mirador.interfaz.interceptar import Intercept
 from mirador.interfaz.panel_issues import Issues
+from mirador.interfaz.panel_configuracion import boton_configuracion, leer_oscuro
 from mirador.interfaz.panel_proyecto import boton_nuevo_proyecto
 from mirador.interfaz.panel_scope import PanelScope
 from mirador.interfaz.reglas import Reglas
@@ -53,21 +54,9 @@ CSS = """
 def pagina():
     ui.add_css(CSS)
 
-    # Dark mode: se recuerda en la base (tabla ajustes, clave "tema"). Al abrir la página
-    # se lee lo guardado y se aplica; al tocar el switch se guarda para la próxima vez.
-    con = db.conectar()
-    try:
-        tema_guardado = db.leer_ajuste(con, "tema", "claro")
-    finally:
-        con.close()
-    modo_oscuro = ui.dark_mode(value=(tema_guardado == "oscuro"))
-
-    def cambiar_tema(oscuro):
-        con = db.conectar()
-        try:
-            db.guardar_ajuste(con, "tema", "oscuro" if oscuro else "claro")
-        finally:
-            con.close()
+    # Dark mode: se recuerda en la base (ajustes, clave "tema"); se cambia desde la rueda
+    # de Settings de arriba a la derecha (panel_configuracion.py)
+    modo_oscuro = ui.dark_mode(value=leer_oscuro())
 
     # De qué grupo es cada panel, y qué sub-pestaña quedó elegida en cada grupo
     # (al volver a Proxy, vuelve a la última que miraste, como Burp)
@@ -99,14 +88,10 @@ def pagina():
                             for hoja, nombre in subs:
                                 ui.tab(hoja, nombre)
                         filas_sub[grupo] = fila
-            # Esquina superior derecha: New project (backup + borrar) y switch de dark mode
+            # Esquina superior derecha: New project (backup + borrar) y la rueda de Settings
             with ui.row().classes("shrink-0 items-center gap-1 q-mt-xs"):
                 boton_nuevo_proyecto()
-                ui.icon("dark_mode").classes("text-sm")
-                ui.switch(value=(tema_guardado == "oscuro")).props("dense") \
-                    .on_value_change(lambda e: cambiar_tema(e.value)) \
-                    .bind_value(modo_oscuro) \
-                    .tooltip("Dark mode")
+                boton_configuracion(modo_oscuro)
 
     def ir_a(hoja):
         """Muestra un panel y marca su pestaña de arriba y su sub-pestaña."""
