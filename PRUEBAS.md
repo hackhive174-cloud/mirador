@@ -2346,3 +2346,28 @@ Solo oculta: no borra nada, y el escáner sigue revisando todo. No toca el motor
 
 **Lo que probé yo:** tests OK (397 de interfaz, 38 de motor) y la pestaña real con una base temporal,
 cambiando los switches y las reglas desde código. **No** hice clicks en un navegador.
+
+## Issues — Review with AI, fase 1: censura y vista previa
+
+Primer paso del segundo check con IA. El botón **Review with AI** (en el detalle de un issue) arma el
+texto que recibiría la IA, con los datos sensibles reemplazados por marcadores (`<cookie-1>`), y lo
+muestra. **Todavía no hay ninguna IA conectada: no se manda nada.** No toca el motor ni la base.
+
+**Pasos** (reiniciar la interfaz antes)
+1. Issues > click en un issue en scope > **Review with AI**: [ ] se abre la vista previa; [ ] arriba dice
+   cuántos valores se censuraron y de qué tipo.
+2. Compará con **Request / Response**: [ ] cookies, tokens y emails no aparecen; [ ] sí se ven los nombres
+   de las cookies y parámetros, y atributos como `SameSite`.
+3. Buscá datos tuyos (nombre, email, teléfono): [ ] no están. Si queda algo, anotá en qué campo.
+4. Apagá **In scope only** y abrí un issue de un tercero: [ ] el botón está gris y dice "Out of scope".
+5. [ ] El **State** del issue no cambia.
+
+**Lo que probé yo:** tests OK (423 de interfaz, 38 de motor), la vista previa en la pestaña real con una
+base temporal, y un control sobre una base real que solo imprime conteos: ninguna cookie de 8 o más
+caracteres, header Authorization, email ni JWT quedó a la vista. **No** hice clicks en un navegador.
+
+**Límites**
+- **IA-1.** La censura es por patrones: un nombre propio suelto en el HTML ("Hola Ana") **no** se detecta.
+- **IA-2.** De cada body se analizan los primeros 300.000 caracteres y se muestra una parte, cerca de la
+  evidencia si se la encuentra. Lo que queda afuera se avisa en el texto.
+- **IA-3.** Con un body enorme la interfaz puede trabarse uno o dos segundos.

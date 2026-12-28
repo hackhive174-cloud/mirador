@@ -14,8 +14,9 @@ from collections import Counter
 from nicegui import background_tasks, ui
 
 from mirador.guardado import db
-from mirador.interfaz import escaner, http_crudo, pruebas_activas, revisar, scope
-from mirador.interfaz.comun import confirmar_fuera_scope, ver_peticion_respuesta
+from mirador.interfaz import (censurar, escaner, http_crudo, pruebas_activas, revisar,
+                               revision_ia, scope)
+from mirador.interfaz.comun import caja_texto, confirmar_fuera_scope, ver_peticion_respuesta
 
 CLAVE_ENCENDIDO = "escaner_encendido"  # interruptor on/off, guardado en "ajustes"
 INTERVALO = 2.0   # segundos entre pasadas del bucle
@@ -245,6 +246,7 @@ class Issues:
                 ui.label("Evidence").classes("text-xs text-gray-500 mt-2")
                 ui.label(f["evidencia"]).classes("text-xs font-mono text-gray-700 break-all")
             self._seccion_prueba(f)
+            self._seccion_ia(f)
             # La petición y la respuesta completas acá mismo (sin ir al HTTP history)
             con = db.conectar()
             try:
@@ -318,6 +320,52 @@ class Issues:
         ESCANEO.cambio()
         self.sincronizar()
         self.mostrar(id_hallazgo)  # redibuja el detalle con el resultado nuevo
+
+    # ---------- Revisión con IA (fase 1: solo la vista previa del texto censurado) ----------
+
+    def _seccion_ia(self, f):
+        motivo = revision_ia.motivo_no_revisable(f["url"], scope.cargar())
+        with ui.row().classes("items-center gap-2 mt-2"):
+            boton = ui.button("Review with AI", icon="psychology").props("color=primary dense")
+            if motivo:
+                boton.disable()
+            else:
+                boton.on_click(lambda b=boton, h=f["id"]: self.previsualizar_ia(h, b))
+            ui.label(motivo or "Shows the redacted text first. Preview only: no AI is connected yet"
+                     ).classes("text-xs text-gray-500")
+
+    async def previsualizar_ia(self, id_hallazgo, boton):
+        f = self.por_id.get(id_hallazgo)
+        con = db.conectar()
+        try:
+            fila = db.obtener(con, f["id_peticion"]) if f else None
+            preparadas = scope.cargar(con)   # de nuevo: pudo cambiar desde que se dibujó
+        finally:
+            con.close()
+        if fila is None:
+            ui.notify("That request is no longer in the database", type="warning")
+            return
+        boton.disable()
+        try:
+            # En un hilo: con un body grande tarda, y no hay que frenar la interfaz
+            datos = await asyncio.to_thread(revision_ia.preparar, f, fila, preparadas)
+        except ValueError as error:
+            ui.notify(str(error), type="warning")
+            return
+        finally:
+            boton.enable()
+        with ui.dialog() as dialogo, ui.card().classes("w-full max-w-5xl"):
+            ui.label("Review with AI · preview").classes("text-lg")
+            ui.label("Nothing is sent: no AI is connected yet. This is the text it would receive."
+                     ).classes("text-sm")
+            ui.label(censurar.resumen(datos["conteo"])).classes("text-sm")
+            ui.label("Redaction is pattern-based and can miss something. Look for names, "
+                     "tokens or personal data left in the text.").classes("text-xs text-amber-800")
+            caja_texto("Redacted text", editable=False, filas=22).value = datos["texto"]
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Close", on_click=dialogo.close).props("flat")
+        await dialogo
+        dialogo.delete()
 
     def a_repeater_click(self):
         if self.elegido_peticion is None:
