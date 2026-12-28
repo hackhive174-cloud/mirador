@@ -9,11 +9,12 @@
 # cada página se pone al día con un timer que compara versiones.
 
 import asyncio
+from collections import Counter
 
 from nicegui import background_tasks, ui
 
 from mirador.guardado import db
-from mirador.interfaz import escaner, http_crudo, pruebas_activas, revisar
+from mirador.interfaz import escaner, http_crudo, pruebas_activas, revisar, scope
 from mirador.interfaz.comun import confirmar_fuera_scope, ver_peticion_respuesta
 
 CLAVE_ENCENDIDO = "escaner_encendido"  # interruptor on/off, guardado en "ajustes"
@@ -108,6 +109,7 @@ class Issues:
         self.a_repeater = a_repeater
         self.ver_en_historial = ver_en_historial
         self.version_vista = -1
+        self.scope_visto = None        # reglas de scope con las que se dibujó la tabla
         self.elegido = None            # id del hallazgo elegido
         self.elegido_peticion = None   # id de su petición
         self.por_id = {}               # id de hallazgo -> fila completa (con id_peticion, evidencia)
@@ -131,6 +133,9 @@ class Issues:
             self.filtro_sev = ui.select(
                 {"": "All severities", "high": "High", "medium": "Medium", "low": "Low", "info": "Info"},
                 value="", on_change=self.dibujar_tabla).props("dense").classes("w-44")
+            # Prendido por defecto: el proxy también ve terceros (publicidad, analítica...)
+            self.solo_scope = ui.switch("In scope only", value=True,
+                                        on_change=self.dibujar_tabla)
             self.ocultar_descartados = ui.switch("Hide dismissed", value=True,
                                                  on_change=self.dibujar_tabla)
             ui.space()
@@ -172,7 +177,8 @@ class Issues:
     # ---------- Sincronización con el estado compartido ----------
 
     def sincronizar(self):
-        if ESCANEO.version == self.version_vista:
+        # También se redibuja si cambiaron las reglas en la pestaña Scope
+        if ESCANEO.version == self.version_vista and scope.cargar() == self.scope_visto:
             return
         self.version_vista = ESCANEO.version
         self.dibujar_tabla()
@@ -180,13 +186,20 @@ class Issues:
     def dibujar_tabla(self, *_):
         con = db.conectar()
         try:
-            filas = db.hallazgos(con, severidad=self.filtro_sev.value or None)
-            conteo = db.contar_hallazgos(con)
+            filas = db.hallazgos(con)
+            self.scope_visto = scope.cargar(con)
         finally:
             con.close()
+        fuera = 0
+        if self.solo_scope.value:
+            filas, fuera = scope.separar_filas(filas, self.scope_visto)
+        conteo = Counter(f["severidad"] for f in filas)  # antes de los otros filtros
+        total = len(filas)
         self.por_id = {}
         rows = []
         for f in filas:
+            if self.filtro_sev.value and f["severidad"] != self.filtro_sev.value:
+                continue
             if self.ocultar_descartados.value and f["estado"] == "descartado":
                 continue
             self.por_id[f["id"]] = f
@@ -205,8 +218,13 @@ class Issues:
             })
         self.tabla.rows = rows
         self.tabla.update()
-        self.resumen.text = (f"{conteo['total']} issues · {conteo['high']} high · "
-                             f"{conteo['medium']} medium · {conteo['low']} low · {conteo['info']} info")
+        texto = (f"{total} issues · {conteo['high']} high · {conteo['medium']} medium · "
+                 f"{conteo['low']} low · {conteo['info']} info")
+        if fuera:
+            texto += f" · {fuera} out of scope hidden"
+        elif self.solo_scope.value and not self.scope_visto[0]:
+            texto += " · no include rules in Scope: showing all"
+        self.resumen.text = texto
 
     # ---------- Detalle y acciones ----------
 

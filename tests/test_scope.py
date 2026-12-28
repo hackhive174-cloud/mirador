@@ -14,6 +14,23 @@ def reglas(*pares):
     return scope.preparar([{"tipo": t, "patron": p, "activa": 1} for t, p in pares])
 
 
+class TestSepararFilas(unittest.TestCase):
+    """Filtro "In scope only" de la pestaña Issues."""
+    FILAS = [{"url": "https://www.a.com/x"}, {"url": "https://ads.tercero.com/p"},
+             {"url": "https://docs.a.com/"}, {"url": "https://a.com/login"}]
+
+    def test_separa_y_cuenta_los_de_afuera(self):
+        dentro, fuera = scope.separar_filas(
+            self.FILAS, reglas(("incluir", "*.a.com"), ("excluir", "docs.a.com")))
+        self.assertEqual([f["url"] for f in dentro], ["https://www.a.com/x", "https://a.com/login"])
+        self.assertEqual(fuera, 2)
+
+    def test_sin_reglas_de_incluir_muestra_todo(self):
+        self.assertEqual(scope.separar_filas(self.FILAS, reglas()), (self.FILAS, 0))
+        self.assertEqual(scope.separar_filas(self.FILAS, reglas(("excluir", "docs.a.com"))),
+                         (self.FILAS, 0))
+
+
 class TestPatrones(unittest.TestCase):
     def test_parsear(self):
         self.assertEqual(scope.parsear_patron("*.Ejemplo.com")["host"], "ejemplo.com")

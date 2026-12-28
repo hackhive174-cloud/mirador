@@ -131,6 +131,17 @@ def en_scope(url, preparadas):
     return explicar(url, preparadas)[0]
 
 
+def separar_filas(filas, preparadas):
+    """Para el filtro "In scope only" de Issues: devuelve (filas en scope, cuántas quedaron
+    afuera). Cada fila tiene que tener "url". Sin reglas de incluir no se filtra nada: si no,
+    la lista quedaría vacía sin que se entienda por qué."""
+    filas = list(filas)
+    if not preparadas[0]:
+        return filas, 0
+    dentro = [f for f in filas if en_scope(f["url"], preparadas)]
+    return dentro, len(filas) - len(dentro)
+
+
 def aviso_si_fuera(url, con=None):
     """Para Repeater/Fuzzer: devuelve un texto de aviso si la URL está FUERA de scope,
     o "" si está en scope o si todavía no hay reglas de incluir (no se molesta de más)."""

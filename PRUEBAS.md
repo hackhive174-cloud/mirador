@@ -2329,3 +2329,20 @@ También la migración sobre una copia de tu base (tablas nuevas, nada roto). **
 - **LOTE-5.** Si el objetivo cortado se vuelve a correr, sus hits de antes quedan **dos veces en el HTTP
   history** (la tabla de Discover no se duplica).
 
+## Issues — filtro "In scope only"
+
+El proxy también ve los terceros que carga cada página (publicidad, analítica, CDNs) y sus avisos
+tapaban los del objetivo. Ahora Issues tiene el switch **In scope only**, prendido por defecto.
+Solo oculta: no borra nada, y el escáner sigue revisando todo. No toca el motor.
+
+**Pasos** (reiniciar la interfaz antes)
+1. Con reglas de incluir en Target > Scope, abrí **Issues**: [ ] solo hay URLs en scope; [ ] el resumen
+   cuenta solo esas y termina en "N out of scope hidden".
+2. Apagá **In scope only**: [ ] aparecen todas. Prendelo: [ ] se vuelven a ocultar.
+3. Cambiá una regla en Scope y volvé a Issues: [ ] la tabla ya está actualizada, sin recargar.
+4. Sin reglas de incluir activas: [ ] se ven todos y el resumen dice "no include rules in Scope: showing all".
+
+**Ojo:** **Clear all** borra también los ocultos por el filtro (el cartel de confirmación lo dice).
+
+**Lo que probé yo:** tests OK (397 de interfaz, 38 de motor) y la pestaña real con una base temporal,
+cambiando los switches y las reglas desde código. **No** hice clicks en un navegador.
