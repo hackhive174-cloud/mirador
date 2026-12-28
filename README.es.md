@@ -64,7 +64,8 @@ También incluye:
 - **Issues: Review with AI** – segunda opinión opcional sobre un issue del escáner pasivo, con Claude
   Code (`claude -p`, tu suscripción, nunca una API key, sin herramientas). Solo issues en scope; ves
   el texto censurado antes de mandarlo. Solo opina: nunca cambia el estado del issue. De a
-  uno o todos los visibles en tanda, con progreso y Stop.
+  uno o todos los visibles en tanda, con progreso y Stop. Si propone un test, un botón lo deja armado
+  en el Repeater o el Intruder sobre la petición real (no manda nada).
 - **`mirador.bat`** – lanzador de un clic para Windows (motor + interfaz + un perfil de Chrome
   dedicado que usa el proxy).
 - **`mirador-dev.bat` / `dev.py`** – modo desarrollo: la interfaz se reinicia sola cada vez que

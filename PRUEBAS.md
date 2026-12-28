@@ -2421,3 +2421,29 @@ clicks en un navegador.
 **Límites**
 - **IA-6.** Si se acaba la cuota o se vence la sesión, la tanda se corta y lo dice. También con 3 fallas seguidas.
 - **IA-7.** Cerrar la interfaz corta la tanda. Lo revisado queda; el resto se pide de nuevo con el botón.
+
+## Issues — Review with AI, fase 4: del veredicto al test manual
+
+Ahora la IA, además de opinar, puede devolver una "receta" de prueba. Si la hay, en el resultado aparece
+**Set up test in Repeater** o **Set up test in Intruder**: Mirador aplica la receta sobre la petición
+REAL (con las cookies de verdad) y deja esa pestaña lista. La IA solo describe cambios por NOMBRE de
+campo (sacar un header, poner un Origin, marcar un parámetro con § y cargar payloads); nunca escribe
+secretos. **No se manda nada**: enviar sigue siendo manual, con el aviso de scope de siempre.
+
+**Pasos** (reiniciar la interfaz antes)
+1. Review with AI sobre un issue en scope. Si la opinión trae un botón **Set up test in ...**, apretalo.
+2. Repeater: [ ] la petición quedó con los cambios (ej: `Origin` nuevo, sin el header de token) y con
+   tus cookies reales; [ ] nada se envió hasta que apretás Send.
+3. Intruder (ej: open-redirect): [ ] el parámetro quedó entre §; [ ] los payloads están en Payload set 1;
+   [ ] el modo es el sugerido; [ ] Start attack queda a tu criterio.
+4. Issue fuera de scope: [ ] el botón avisa y no arma nada.
+
+**Lo que probé yo:** tests OK (458 de interfaz, 38 de motor). En la pestaña real con base temporal y
+motor simulado: receta de CSRF -> Repeater (Origin puesto, token quitado, cookie real intacta, parsea);
+receta de open-redirect -> Intruder (§ + payloads + modo); fuera de scope no arma; 0 peticiones nuevas.
+Con **Claude real**, un open-redirect inventado: eligió Intruder, marcó `next`, dio 4 payloads de bypass
+y una buena nota; al aplicarla, el template quedó con § y la cookie real. **No** hice clicks en un navegador.
+
+**Límites**
+- **IA-8.** La receta es una sugerencia: revisá la petición antes de Send, sobre todo si cambia estado.
+- **IA-9.** Un `param-set`/`posicion` sobre un parámetro que no está en la petición no hace nada (se ignora).

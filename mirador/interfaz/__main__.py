@@ -130,6 +130,11 @@ def pagina():
         partes["fuzzer"].cargar(texto)
         ir_a("fuzzer")
 
+    def a_fuzzer_prueba(armada):
+        """Una prueba ya armada por la IA (texto + payloads + modo) -> Intruder listo."""
+        partes["fuzzer"].cargar_con_payloads(armada["texto"], armada["payloads"], armada["modo"])
+        ir_a("fuzzer")
+
     def a_discovery(url):
         partes["disco"].cargar(url)
         ir_a("disco")
@@ -182,7 +187,7 @@ def pagina():
         with ui.tab_panel("comparer"):
             partes["comparer"] = Comparer()
         with ui.tab_panel("issues"):
-            partes["issues"] = Issues(a_repeater, ver_en_historial)
+            partes["issues"] = Issues(a_repeater, a_fuzzer_prueba, ver_en_historial)
 
     # Recién ahora existen los paneles: se arranca en Proxy > HTTP history
     ir_a("historial")

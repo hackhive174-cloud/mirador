@@ -14,7 +14,10 @@ from mirador.guardado import db
 from mirador.interfaz import escaner, ia_claude, revision_ia
 from mirador.interfaz.revision_ia import ErrorIA
 
-BUENA = {"veredicto": "dudoso", "motivo": "falta ver X", "impacto": "", "falta_verificar": "X", "pasos": ["uno"]}
+RECETA = {"herramienta": "repeater", "nota": "mirá X", "cambios": [{"tipo": "header-quitar", "ubicacion": "header", "nombre": "X-CSRF", "valor": ""}],
+          "payloads": [], "modo": "sniper"}
+BUENA = {"veredicto": "dudoso", "motivo": "falta ver X", "impacto": "", "falta_verificar": "X",
+         "pasos": ["uno"], "prueba_manual": RECETA}
 
 
 class TestGuia(unittest.TestCase):
@@ -57,6 +60,20 @@ class TestValidar(unittest.TestCase):
         self.assertEqual(r["impacto"], "")
         self.assertEqual(len(r["pasos"]), revision_ia.MAX_PASOS)
         self.assertNotIn("estado", r)
+
+    def test_prueba_manual_opcional(self):
+        import json
+        self.assertEqual(revision_ia.validar(json.dumps(BUENA))["prueba_manual"]["herramienta"], "repeater")
+        sin = {k: v for k, v in BUENA.items() if k != "prueba_manual"}
+        self.assertEqual(revision_ia.validar(sin)["prueba_manual"]["herramienta"], "ninguna")
+        roto = dict(BUENA, prueba_manual="basura")
+        self.assertEqual(revision_ia.validar(roto)["prueba_manual"]["herramienta"], "ninguna")
+
+    def test_armar_prueba_para_repeater(self):
+        r = revision_ia.armar_prueba("GET https://a.com/\n\n",
+                                     lambda sis, usr, sch: {"prueba_manual": RECETA})
+        self.assertEqual(r["herramienta"], "repeater")
+        self.assertEqual(r["cambios"][0]["tipo"], "header-quitar")
 
     def test_detalle_roto(self):
         self.assertEqual(revision_ia.leer_detalle("{"), {})

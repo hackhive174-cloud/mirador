@@ -15,7 +15,7 @@ from nicegui import background_tasks, ui
 
 from mirador.guardado import db
 from mirador.interfaz import (censurar, escaner, http_crudo, ia_claude, pruebas_activas,
-                               revisar, revision_ia, scope, tanda_ia)
+                               prueba_manual, revisar, revision_ia, scope, tanda_ia)
 from mirador.interfaz.comun import caja_texto, confirmar_fuera_scope, ver_peticion_respuesta
 from mirador.interfaz.tanda_ia import REVISANDO, TANDA
 
@@ -110,10 +110,12 @@ def arrancar_bucle():
 
 
 class Issues:
-    def __init__(self, a_repeater, ver_en_historial):
-        """a_repeater(texto): manda la petición del hallazgo al Repeater.
+    def __init__(self, a_repeater, a_fuzzer, ver_en_historial):
+        """a_repeater(texto): manda al Repeater. a_fuzzer(armada): manda al Intruder una prueba
+        ya armada (dict de prueba_manual.aplicar, con texto, payloads y modo).
         ver_en_historial(id): abre la petición en el detalle del Historial."""
         self.a_repeater = a_repeater
+        self.a_fuzzer = a_fuzzer
         self.ver_en_historial = ver_en_historial
         self.version_vista = -1
         self.scope_visto = None        # reglas de scope con las que se dibujó la tabla
@@ -393,6 +395,7 @@ class Issues:
                 ui.label("Manual steps").classes("text-xs text-gray-500 mt-1")
                 for n, paso in enumerate(d["pasos"], 1):
                     ui.label(f"{n}. {paso}").classes("text-sm").style("white-space: pre-wrap")
+            self._boton_prueba(f, d.get("prueba_manual"))
             ui.label(f"{f['ia_motor']} · {f['ia_fecha'].replace('T', ' ')} · It only read this request "
                      "and response, and it can be wrong.").classes("text-xs text-gray-500 mt-1")
 
@@ -457,6 +460,43 @@ class Issues:
         self._redibujar_detalle(id_hallazgo)
         with self.detalle:   # el botón que disparó esto ya no existe: se redibujó
             ui.notify(aviso, type=tipo)
+
+    def _boton_prueba(self, f, receta):
+        """Si la IA propuso una prueba, un botón que la deja lista en el Repeater o el Intruder."""
+        if not receta or not prueba_manual.hay_prueba(receta):
+            return
+        herramienta = prueba_manual.validar(receta)["herramienta"]
+        destino = "Repeater" if herramienta == "repeater" else "Intruder"
+        with ui.row().classes("items-center gap-2 mt-1"):
+            ui.button(f"Set up test in {destino}", icon="build",
+                      on_click=lambda _, h=f["id"], rc=receta: self.armar_prueba(h, rc)
+                      ).props("color=primary dense outline")
+            ui.label("Builds the real request here. Nothing is sent until you click Send."
+                     ).classes("text-xs text-gray-500")
+
+    def armar_prueba(self, id_hallazgo, receta):
+        f = self.por_id.get(id_hallazgo)
+        con = db.conectar()
+        try:
+            fila = db.obtener(con, f["id_peticion"]) if f else None
+            motivo = revision_ia.motivo_no_revisable(f["url"], scope.cargar(con)) if f else "gone"
+        finally:
+            con.close()
+        if fila is None:
+            ui.notify("That request is no longer in the database", type="warning")
+            return
+        if motivo:
+            ui.notify(motivo, type="warning")
+            return
+        receta = dict(receta, _mapa=censurar.mapa_marcadores(f, fila))
+        armada = prueba_manual.aplicar(receta, http_crudo.texto_peticion(fila, recortar=False))
+        if armada["herramienta"] == "intruder":
+            self.a_fuzzer(armada)
+            extra = f" · {armada['posiciones']} position(s), {len(armada['payloads'])} payloads"
+            ui.notify(f"Test set up in Intruder{extra}. Review it and click Start attack.", type="positive")
+        else:
+            self.a_repeater(armada["texto"])
+            ui.notify("Test set up in Repeater. Review it and click Send.", type="positive")
 
     # ----- En tanda (Review all with AI) -----
 

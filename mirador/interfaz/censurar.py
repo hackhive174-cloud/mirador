@@ -383,9 +383,9 @@ def _pistas(evidencia, fila) -> list:
 
 # ---------- El texto de un issue ----------
 
-def texto_issue(hallazgo, fila) -> dict:
-    """Arma el texto censurado de un issue. hallazgo: fila de db.hallazgos; fila: su petición
-    completa (db.obtener). Devuelve {"texto", "conteo": {tipo: cuántos}}."""
+def _censurar_issue(hallazgo, fila):
+    """El trabajo de texto_issue, pero devuelve también el Censor (para sacar el mapa de
+    marcadores). Lo usan texto_issue y mapa_marcadores."""
     c = Censor()
     req_h, resp_h = escaner._headers(fila), escaner._parse_headers(fila["resp_headers"])
     # Primero se recorre TODO (se juntan los valores) y recién después se globaliza y recorta
@@ -419,7 +419,40 @@ def texto_issue(hallazgo, fila) -> dict:
         "",
         recortar(resp_body, LIMITE_RESP, pistas),
     ])
-    return {"texto": texto, "conteo": dict(c.conteo)}
+    return c, {"texto": texto, "conteo": dict(c.conteo)}
+
+
+def texto_issue(hallazgo, fila) -> dict:
+    """El texto censurado de un issue: {"texto", "conteo": {tipo: cuántos}}."""
+    return _censurar_issue(hallazgo, fila)[1]
+
+
+def mapa_marcadores(hallazgo, fila) -> dict:
+    """{marcador: valor_real} del mismo censurado. Sirve para que una receta de prueba que
+    reusa un valor (ej: <token-1>) termine con el valor verdadero en la petición real."""
+    censor = _censurar_issue(hallazgo, fila)[0]
+    return {marcador: valor for valor, marcador in censor.marcadores.items()}
+
+
+def texto_crudo(texto) -> dict:
+    """Censura un request suelto (lo que haya en la caja del Repeater). Devuelve
+    {"texto", "conteo", "mapa"}. Sin estructura de issue: se trata todo como texto libre,
+    salvo la primera línea (método + URL) y los headers, que se tratan como tales."""
+    c = Censor()
+    primera, _, resto = (texto or "").replace("\r\n", "\n").partition("\n")
+    cabeza, sep, body = resto.partition("\n\n")
+    pares = []
+    for linea in cabeza.split("\n"):
+        if ":" in linea and not linea.startswith(":"):
+            n, _, v = linea.partition(":")
+            pares.append((n.strip(), v.strip()))
+    metodo, espacio, url = primera.partition(" ")
+    url = c.globalizar(c.url(url))
+    headers = c.globalizar(c.headers(pares))
+    cuerpo = c.globalizar(c.body(body.encode("utf-8", "replace")))
+    salida = metodo + espacio + url + "\n" + headers + (sep + cuerpo if sep else "")
+    mapa = {marcador: valor for valor, marcador in c.marcadores.items()}
+    return {"texto": salida, "conteo": dict(c.conteo), "mapa": mapa}
 
 
 def resumen(conteo) -> str:

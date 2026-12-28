@@ -439,6 +439,20 @@ class Fuzzer:
         self.caja_plantilla.value = texto
         self.contar_marcas()
 
+    def cargar_con_payloads(self, texto, payloads, modo="sniper"):
+        """Como cargar(), pero además deja el modo y el payload set 1 puestos (lo usa
+        "Set up test in Intruder" de Issues). No arranca el ataque."""
+        self.caja_plantilla.value = texto
+        if modo in intruder.MODOS:
+            self.modo.value = modo
+        self.payload_sets[1] = {"tipo": "list", "texto": "\n".join(payloads),
+                                "desde": 1, "hasta": 100, "paso": 1}
+        self.set_actual = 1
+        self.contar_marcas()      # recalcula posiciones y, con al_cambiar_modo, los sets
+        self.sel_set.value = 1
+        self._cargar_set_en_editor()
+        self.actualizar_contadores()
+
     async def add_marca(self):
         """Add §: envuelve con § el texto que el usuario seleccionó en la request (como Burp).
         Lee la selección del textarea del navegador (selectionStart/End)."""

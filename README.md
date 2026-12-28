@@ -63,7 +63,8 @@ Also included:
 - **Issues: Review with AI** – optional second opinion on a passive-scanner issue from Claude Code
   (`claude -p`, your subscription, never an API key, no tools). In-scope issues only; you see the
   redacted text before it is sent. It only gives an opinion: it never changes the issue state. One issue at a time or all
-  the visible ones in a batch, with progress and Stop.
+  the visible ones in a batch, with progress and Stop. When it suggests a test, a button sets it up in
+  the Repeater or Intruder on the real request (nothing is sent).
 - **`mirador.bat`** – one-click launcher for Windows (engine + UI + a dedicated Chrome profile
   using the proxy).
 - **`mirador-dev.bat` / `dev.py`** – development mode: the UI restarts itself whenever you save

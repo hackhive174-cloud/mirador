@@ -40,6 +40,21 @@ Reglas:
 Campos: `motivo` (2 a 4 frases, con la evidencia), `impacto` (qué lograría un atacante, o "" si nada),
 `falta_verificar` (el dato que decidiría el caso, o ""), `pasos` (hasta 5, concretos).
 
+**La receta de prueba (`prueba_manual`).** Además de opinar, armá UNA prueba para verificarlo a mano.
+mirador la aplica sobre la petición REAL (con las cookies de verdad) y la deja lista en el Repeater o
+el Intruder: vos no escribís la petición, solo describís los cambios por NOMBRE de campo.
+- `herramienta`: `repeater` para un solo request; `intruder` para probar una LISTA de valores en un
+  parámetro; `ninguna` si no hay nada útil que probar (y dejá `cambios` y `payloads` vacíos).
+- `cambios`: lista de pasos. Cada uno: `tipo` + `nombre` + (`ubicacion`, `valor` si aplican).
+  - `header-set`: agrega o reemplaza un header (`nombre`, `valor`). Ej: `Origin` = `https://mirador-poc.example`.
+  - `header-quitar`: saca un header (`nombre`). Ej: el header del token anti-CSRF.
+  - `param-set`: cambia el valor de un parámetro (`ubicacion` `query` o `body`, `nombre`, `valor`).
+  - `posicion`: marca ese parámetro como posición de payloads para el Intruder (`ubicacion`, `nombre`).
+- `payloads`: valores a probar en el Intruder (uno por línea). `modo`: casi siempre `sniper`.
+- NUNCA escribas un secreto en un `valor`. Si necesitás reusar un valor que ya está, referí su marcador
+  (ej. `<token-1>`): mirador lo cambia por el real. En `nota`, qué mirar en la respuesta para confirmar.
+- Si la herramienta es `ninguna`, igual podés dar `pasos` en texto.
+
 ## Clases: csrf-candidate, csrf-form
 
 - Real si: la acción cambia algo que le importa a la víctima (email, contraseña, pagos, permisos), se
@@ -50,7 +65,7 @@ Campos: `motivo` (2 a 4 frases, con la evidencia), `impacto` (qué lograría un 
   trata como Lax. Si no se ve el Set-Cookie de la sesión, eso falta verificar.
 - Un formulario sin token (`csrf-form`) no alcanza: importa qué hace al enviarse.
 - Probar: repetir sin el supuesto token y con otro `Origin`/`Referer`; ver si el cambio se aplicó.
-
+- Receta: `herramienta`=repeater; `cambios`=[`header-quitar` del token si hay, `header-set` `Origin`=`https://mirador-poc.example`]; `nota`: ver si el cambio se aplicó igual.
 ## Clases: idor-candidate
 
 - Real si: la respuesta trae datos o acciones de un objeto con dueño y el id lo elige el cliente.
@@ -58,14 +73,14 @@ Campos: `motivo` (2 a 4 frases, con la evidencia), `impacto` (qué lograría un 
   un "id" que no identifica un objeto privado.
 - Con una sola sesión NO se puede confirmar: lo normal es `dudoso` o `falso-positivo`.
 - Probar: dos cuentas propias; pedir con la sesión A el id de B y comparar respuestas.
-
+- Receta: `herramienta`=intruder; `cambios`=[`posicion` en el id (query o body)]; `payloads`=ids cercanos propios; `nota`: ver si devuelve datos de otro objeto. O repeater con `param-set` del id.
 ## Clases: open-redirect-candidate
 
 - Real si: la respuesta es un 3xx con `Location` (o JS/meta refresh) hacia un destino que viene del
   parámetro. Si el parámetro solo viaja a analítica o la respuesta no redirige, es ruido.
 - Solo suele valer poco; sube si está en un flujo de login/OAuth y puede filtrar un code o token.
 - Probar: botón "Test this" de mirador; después `//host`, `/\host`, `https://sitio@host`.
-
+- Receta: `herramienta`=intruder; `cambios`=[`posicion` en el parámetro de redirección (query)]; `payloads`=[`https://mirador-poc.example`, `//mirador-poc.example`, `/\\mirador-poc.example`, `https://sitio@mirador-poc.example`]; `nota`: 3xx con Location a mirador-poc.example.
 ## Clases: clickjacking
 
 - Real si: la página es HTML, tiene una acción sensible de un click con sesión y se puede enmarcar
@@ -82,7 +97,7 @@ Campos: `motivo` (2 a 4 frases, con la evidencia), `impacto` (qué lograría un 
 - Lo descarta: escapado visible (`&lt;`, `&quot;`), respuesta que no es HTML. Una CSP estricta baja el
   impacto, no borra el bug.
 - Probar: mandar `zz<'">zz` y mirar cómo vuelve; recién después, un payload para ese contexto.
-
+- Receta: `herramienta`=intruder; `cambios`=[`posicion` en el parámetro reflejado]; `payloads`=[`zz<'\"\u003e>zz`, `zz</script>zz`]; `nota`: ver si vuelve sin escapar en ese contexto.
 ## Clases: disclosure
 
 - Un secreto censurado aparece con su tipo (`<aws-access-key-id-1>`, `<google-api-key-1>`).
