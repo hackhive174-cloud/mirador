@@ -60,6 +60,9 @@ Also included:
   on `5443` with an auto-generated self-signed certificate) with a test login
   (`admin` / `admin123`), reflection and cookie endpoints, so you can try mirador without
   touching anyone else's system.
+- **Issues: Review with AI** – optional second opinion on a passive-scanner issue from Claude Code
+  (`claude -p`, your subscription, never an API key, no tools). In-scope issues only; you see the
+  redacted text before it is sent. It only gives an opinion: it never changes the issue state.
 - **`mirador.bat`** – one-click launcher for Windows (engine + UI + a dedicated Chrome profile
   using the proxy).
 - **`mirador-dev.bat` / `dev.py`** – development mode: the UI restarts itself whenever you save

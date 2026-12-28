@@ -61,6 +61,9 @@ También incluye:
   `5443` con un certificado autofirmado que se genera solo) con login de prueba
   (`admin` / `admin123`) y endpoints de reflexión y cookies, para practicar sin tocar el sistema
   de nadie.
+- **Issues: Review with AI** – segunda opinión opcional sobre un issue del escáner pasivo, con Claude
+  Code (`claude -p`, tu suscripción, nunca una API key, sin herramientas). Solo issues en scope; ves
+  el texto censurado antes de mandarlo. Solo opina: nunca cambia el estado del issue.
 - **`mirador.bat`** – lanzador de un clic para Windows (motor + interfaz + un perfil de Chrome
   dedicado que usa el proxy).
 - **`mirador-dev.bat` / `dev.py`** – modo desarrollo: la interfaz se reinicia sola cada vez que

@@ -179,6 +179,9 @@ def conectar(ruta=RUTA_DB) -> sqlite3.Connection:
     # y el detalle (evidencia + # de la petición de prueba en el historial)
     _agregar_columna(con, "prueba", "TEXT NOT NULL DEFAULT ''", tabla="hallazgos")
     _agregar_columna(con, "prueba_detalle", "TEXT NOT NULL DEFAULT ''", tabla="hallazgos")
+    # Opinión de la IA (Issues > Review with AI). Va aparte del estado: la IA nunca lo cambia
+    for columna in ("ia_veredicto", "ia_detalle", "ia_motor", "ia_fecha"):
+        _agregar_columna(con, columna, "TEXT NOT NULL DEFAULT ''", tabla="hallazgos")
     # Match & Replace como Burp: orden (botones Up/Down) y comentario por regla.
     # Las reglas viejas tienen orden 0: se ordenan por id, como antes.
     # eligible_for_bounty de la regla (import CSV de HackerOne): 1 paga, 0 no paga,
@@ -684,7 +687,8 @@ def hallazgos(con, estado=None, severidad=None) -> list:
     donde = "WHERE " + " AND ".join(condiciones) if condiciones else ""
     return con.execute(
         "SELECT h.id, h.id_peticion, h.clase, h.severidad, h.nombre, h.evidencia,"
-        " h.firma, h.estado, h.fecha, h.prueba, h.prueba_detalle, p.metodo, p.url, p.origen"
+        " h.firma, h.estado, h.fecha, h.prueba, h.prueba_detalle,"
+        " h.ia_veredicto, h.ia_detalle, h.ia_motor, h.ia_fecha, p.metodo, p.url, p.origen"
         " FROM hallazgos h JOIN peticiones p ON p.id = h.id_peticion"
         f" {donde} ORDER BY h.id DESC",
         valores,
@@ -703,6 +707,14 @@ def guardar_prueba_hallazgo(con, id_hallazgo, resultado, detalle) -> None:
                 (resultado, detalle, id_hallazgo))
     if resultado == "confirmado":
         con.execute("UPDATE hallazgos SET estado = 'confirmado' WHERE id = ?", (id_hallazgo,))
+    con.commit()
+
+
+def guardar_revision_ia(con, id_hallazgo, veredicto, detalle, motor) -> None:
+    """Guarda lo que opinó la IA (detalle: JSON en texto). No toca el estado del hallazgo."""
+    con.execute("UPDATE hallazgos SET ia_veredicto = ?, ia_detalle = ?, ia_motor = ?, ia_fecha = ?"
+                " WHERE id = ?",
+                (veredicto, detalle, motor, datetime.now().isoformat(timespec="seconds"), id_hallazgo))
     con.commit()
 
 

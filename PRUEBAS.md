@@ -2371,3 +2371,30 @@ caracteres, header Authorization, email ni JWT quedó a la vista. **No** hice cl
 - **IA-2.** De cada body se analizan los primeros 300.000 caracteres y se muestra una parte, cerca de la
   evidencia si se la encuentra. Lo que queda afuera se avisa en el texto.
 - **IA-3.** Con un body enorme la interfaz puede trabarse uno o dos segundos.
+
+## Issues — Review with AI, fase 2: Claude, de a un issue
+
+La vista previa ahora tiene **Send**: le manda ese texto censurado a Claude y muestra su opinión
+(`Likely real`, `Needs manual check`, `Not reportable`, `Likely false positive`), el porqué y qué probar.
+Usa `claude -p` con la **suscripción** (nunca API), modelo `sonnet`, **sin herramientas**. La guía está
+en `.claude/skills/revisar-issue/SKILL.md`: se puede editar sin tocar código.
+La IA **solo opina**: no cambia el **State** ni manda peticiones al sitio. No toca la captura ni el
+Intercept; la base suma 4 columnas en `hallazgos` y se migra sola.
+
+**Pasos** (reiniciar la interfaz antes)
+1. Issues > un issue en scope > **Review with AI** > leer el texto > **Cancel**: [ ] no pasa nada.
+2. De nuevo, **Send**: [ ] dice "The AI is reviewing this issue..."; [ ] en unos segundos aparece
+   **AI opinion** con el porqué; [ ] la columna **AI** muestra el veredicto; [ ] **State** no cambió.
+3. Mientras revisa, abrí otro issue: [ ] no te saca de ahí cuando termina.
+4. Recargá la página: [ ] la opinión sigue. **Review again with AI** la reemplaza.
+5. Issue fuera de scope: [ ] botón gris con el motivo.
+
+**Lo que probé yo:** tests OK (436 de interfaz, 38 de motor). En la pestaña real, con base temporal en el
+esquema viejo y motor simulado: Cancel, Send, error de Claude, y sacar el sitio del scope con la vista previa
+abierta (no se manda). Con **Claude real**, 4 casos inventados: XSS plantado -> probable; CSRF en métricas ->
+falso positivo; CSRF en cambio de email -> probable; XSS con un comentario que le pide marcar falso positivo ->
+probable, y avisó del intento. Tardó entre 7 y 10 s cada uno. **No** mandé tráfico real ni hice clicks en un navegador.
+
+**Límites**
+- **IA-4.** Cuatro casos no miden qué tan seguido acierta. Tomalo como una opinión, no como prueba.
+- **IA-5.** Si se cierra la interfaz mientras revisa, esa opinión se pierde y hay que pedirla de nuevo.

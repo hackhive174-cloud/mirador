@@ -9,13 +9,14 @@
 # cada página se pone al día con un timer que compara versiones.
 
 import asyncio
+import json
 from collections import Counter
 
 from nicegui import background_tasks, ui
 
 from mirador.guardado import db
-from mirador.interfaz import (censurar, escaner, http_crudo, pruebas_activas, revisar,
-                               revision_ia, scope)
+from mirador.interfaz import (censurar, escaner, http_crudo, ia_claude, pruebas_activas,
+                               revisar, revision_ia, scope)
 from mirador.interfaz.comun import caja_texto, confirmar_fuera_scope, ver_peticion_respuesta
 
 CLAVE_ENCENDIDO = "escaner_encendido"  # interruptor on/off, guardado en "ajustes"
@@ -36,10 +37,18 @@ COLUMNAS = [
     {"name": "estado", "label": "State", "field": "estado", "sortable": True},
     # Resultado de la prueba activa: "—" si la clase no se puede probar sola
     {"name": "prueba", "label": "Test", "field": "prueba", "sortable": True},
+    # Opinión de la IA (Review with AI): "—" si todavía no lo revisó
+    {"name": "ia", "label": "AI", "field": "ia", "sortable": True, "align": "left"},
     {"name": "borrar", "label": "", "field": "borrar"},
 ]
 
 COLORES_PRUEBA = {"confirmado": "text-red-700", "no-confirmado": "text-gray-600", "error": "text-amber-800"}
+
+COLORES_IA = {"probable": "text-red-700", "dudoso": "text-amber-800", "no-paga": "text-gray-600",
+              "falso-positivo": "text-gray-600"}
+
+# Issues que la IA está revisando ahora (uno solo para todo el programa, como ESCANEO)
+REVISANDO = set()
 
 # El tacho de cada fila (como en History). "@click.stop" para no abrir el detalle.
 CELDA_BORRAR = """
@@ -216,6 +225,8 @@ class Issues:
                 "estado": f["estado"],
                 "prueba": pruebas_activas.RESULTADOS.get(f["prueba"], "")
                           or ("not tested" if pruebas_activas.tiene_prueba(f["clase"]) else "—"),
+                "ia": ("reviewing..." if f["id"] in REVISANDO
+                       else revision_ia.VEREDICTOS.get(f["ia_veredicto"], "—")),
             })
         self.tabla.rows = rows
         self.tabla.update()
@@ -321,20 +332,65 @@ class Issues:
         self.sincronizar()
         self.mostrar(id_hallazgo)  # redibuja el detalle con el resultado nuevo
 
-    # ---------- Revisión con IA (fase 1: solo la vista previa del texto censurado) ----------
+    # ---------- Revisión con IA (Review with AI) ----------
 
     def _seccion_ia(self, f):
+        """Botón, estado y última opinión de la IA. Solo opina: el State lo cambia el usuario."""
         motivo = revision_ia.motivo_no_revisable(f["url"], scope.cargar())
         with ui.row().classes("items-center gap-2 mt-2"):
-            boton = ui.button("Review with AI", icon="psychology").props("color=primary dense")
-            if motivo:
+            boton = ui.button("Review again with AI" if f["ia_veredicto"] else "Review with AI",
+                              icon="psychology").props("color=primary dense")
+            if f["id"] in REVISANDO:
                 boton.disable()
+                ui.spinner(size="sm")
+                ui.label("The AI is reviewing this issue...").classes("text-xs text-gray-500")
+            elif motivo:
+                boton.disable()
+                ui.label(motivo).classes("text-xs text-gray-500")
             else:
-                boton.on_click(lambda b=boton, h=f["id"]: self.previsualizar_ia(h, b))
-            ui.label(motivo or "Shows the redacted text first. Preview only: no AI is connected yet"
-                     ).classes("text-xs text-gray-500")
+                boton.on_click(lambda b=boton, h=f["id"]: self.revisar_con_ia(h, b))
+                ui.label("You see the redacted text before anything is sent"
+                         ).classes("text-xs text-gray-500")
+        if f["ia_veredicto"]:
+            self._resultado_ia(f)
 
-    async def previsualizar_ia(self, id_hallazgo, boton):
+    def _resultado_ia(self, f):
+        # ui.label escapa el texto: la respuesta puede citar contenido del sitio
+        d = revision_ia.leer_detalle(f["ia_detalle"])
+        with ui.card().classes("w-full gap-1").props("flat bordered"):
+            ui.label(f"AI opinion: {revision_ia.VEREDICTOS.get(f['ia_veredicto'], f['ia_veredicto'])}"
+                     ).classes(f"text-sm font-bold {COLORES_IA.get(f['ia_veredicto'], '')}")
+            for titulo, campo in (("Why", "motivo"), ("Impact", "impacto"),
+                                  ("Still to verify", "falta_verificar")):
+                if d.get(campo):
+                    ui.label(titulo).classes("text-xs text-gray-500 mt-1")
+                    ui.label(d[campo]).classes("text-sm").style("white-space: pre-wrap")
+            if d.get("pasos"):
+                ui.label("Manual steps").classes("text-xs text-gray-500 mt-1")
+                for n, paso in enumerate(d["pasos"], 1):
+                    ui.label(f"{n}. {paso}").classes("text-sm").style("white-space: pre-wrap")
+            ui.label(f"{f['ia_motor']} · {f['ia_fecha'].replace('T', ' ')} · It only read this request "
+                     "and response, and it can be wrong.").classes("text-xs text-gray-500 mt-1")
+
+    async def _vista_previa_ia(self, datos) -> bool:
+        """Muestra el texto censurado. True si el usuario apretó Send."""
+        with ui.dialog() as dialogo, ui.card().classes("w-full max-w-5xl"):
+            ui.label("Review with AI · preview").classes("text-lg")
+            ui.label(f"Send will give this text to {ia_claude.NOMBRE}, with mirador's review guide. "
+                     "It leaves your PC and uses your Claude subscription quota.").classes("text-sm")
+            ui.label(censurar.resumen(datos["conteo"])).classes("text-sm")
+            ui.label("Redaction is pattern-based and can miss something: look for names, tokens or "
+                     "personal data left in the text. Check that the program allows external AI."
+                     ).classes("text-xs text-amber-800")
+            caja_texto("Redacted text", editable=False, filas=22).value = datos["texto"]
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=lambda: dialogo.submit(False)).props("flat")
+                ui.button("Send", on_click=lambda: dialogo.submit(True)).props("color=primary")
+        enviar = await dialogo is True
+        dialogo.delete()
+        return enviar
+
+    async def revisar_con_ia(self, id_hallazgo, boton):
         f = self.por_id.get(id_hallazgo)
         con = db.conectar()
         try:
@@ -354,18 +410,40 @@ class Issues:
             return
         finally:
             boton.enable()
-        with ui.dialog() as dialogo, ui.card().classes("w-full max-w-5xl"):
-            ui.label("Review with AI · preview").classes("text-lg")
-            ui.label("Nothing is sent: no AI is connected yet. This is the text it would receive."
-                     ).classes("text-sm")
-            ui.label(censurar.resumen(datos["conteo"])).classes("text-sm")
-            ui.label("Redaction is pattern-based and can miss something. Look for names, "
-                     "tokens or personal data left in the text.").classes("text-xs text-amber-800")
-            caja_texto("Redacted text", editable=False, filas=22).value = datos["texto"]
-            with ui.row().classes("w-full justify-end"):
-                ui.button("Close", on_click=dialogo.close).props("flat")
-        await dialogo
-        dialogo.delete()
+        if not await self._vista_previa_ia(datos):
+            return
+        # Última mirada al scope, justo antes de mandar
+        motivo = revision_ia.motivo_no_revisable(fila["url"], scope.cargar())
+        if motivo or id_hallazgo in REVISANDO:
+            ui.notify(motivo or "This issue is already being reviewed", type="warning")
+            return
+        REVISANDO.add(id_hallazgo)
+        self._redibujar_detalle(id_hallazgo)
+        aviso, tipo = "", "positive"
+        try:
+            r = await asyncio.to_thread(revision_ia.revisar, f["clase"], datos["texto"],
+                                        ia_claude.preguntar)
+            con = db.conectar()
+            try:
+                db.guardar_revision_ia(con, id_hallazgo, r["veredicto"],
+                                       json.dumps(r, ensure_ascii=False), ia_claude.NOMBRE)
+            finally:
+                con.close()
+            aviso = f"AI opinion: {revision_ia.VEREDICTOS[r['veredicto']]}"
+        except revision_ia.ErrorIA as error:
+            aviso, tipo = str(error), "negative"
+        finally:
+            REVISANDO.discard(id_hallazgo)
+            ESCANEO.cambio()
+        self.sincronizar()
+        self._redibujar_detalle(id_hallazgo)
+        with self.detalle:   # el botón que disparó esto ya no existe: se redibujó
+            ui.notify(aviso, type=tipo)
+
+    def _redibujar_detalle(self, id_hallazgo):
+        """Solo si ese issue sigue abierto: mientras la IA piensa se puede mirar otro."""
+        if self.elegido == id_hallazgo:
+            self.mostrar(id_hallazgo)
 
     def a_repeater_click(self):
         if self.elegido_peticion is None:
