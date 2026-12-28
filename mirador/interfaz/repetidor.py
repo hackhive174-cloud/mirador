@@ -2,13 +2,15 @@
 # Layout como Burp: Request con pestañas Pretty/Raw/Hex + Inspector editable a la
 # derecha, y Response abajo con Pretty/Raw/Hex/Render y un buscador.
 
+import asyncio
 import base64
 import html
 import re
 
 from nicegui import ui
 
-from mirador.interfaz import http_crudo, pretty
+from mirador.interfaz import (censurar, http_crudo, ia_claude, pretty, prueba_manual,
+                              revision_ia)
 from mirador.interfaz.comun import caja_texto, confirmar_fuera_scope
 from mirador.interfaz.inspector import Inspector
 
@@ -81,7 +83,10 @@ def resaltar(texto: str, termino: str) -> tuple:
 
 
 class Repetidor:
-    def __init__(self):
+    def __init__(self, a_fuzzer=None):
+        """a_fuzzer(armada): si está, "Ask AI to set up a test" puede mandar una prueba de
+        tipo Intruder ya armada. Sin él, esas pruebas se dejan en la caja de acá."""
+        self.a_fuzzer = a_fuzzer
         ui.add_css(pretty.ESTILO)
         self.resp_texto = ""      # respuesta cruda (para Raw/Hex/Pretty y el buscador)
         self.resp_body = ""       # solo el body como texto (para Render de HTML/texto)
@@ -90,6 +95,8 @@ class Repetidor:
 
         with ui.row().classes("w-full items-center gap-2"):
             self.boton = ui.button("Send", on_click=self.enviar).props("color=orange")
+            self.boton_ia = ui.button("Ask AI to set up a test", icon="psychology",
+                                      on_click=self.pedir_prueba_ia).props("flat dense color=primary")
             self.info = ui.label("Edit the request and click Send.")
 
         # ----- Request (izquierda) + Inspector (derecha) -----
@@ -207,6 +214,63 @@ class Repetidor:
         self.info.text = "Request loaded. Edit it and click Send."
         self.pintar_request()
         self.pintar_response()
+
+    # ----- Armar un test con la IA (sobre la request de la caja) -----
+
+    async def pedir_prueba_ia(self):
+        texto = self.caja_peticion.value or ""
+        if not texto.strip() or texto.strip() == EJEMPLO.strip():
+            ui.notify("Load or write a request first", type="warning")
+            return
+        self.boton_ia.disable()
+        try:
+            censurado = await asyncio.to_thread(censurar.texto_crudo, texto)
+        finally:
+            self.boton_ia.enable()
+        if not await self._vista_previa_prueba(censurado):
+            return
+        self.boton_ia.disable()
+        try:
+            receta = await asyncio.to_thread(
+                revision_ia.armar_prueba, censurado["texto"], ia_claude.preguntar)
+        except revision_ia.ErrorIA as error:
+            ui.notify(str(error), type="negative")
+            return
+        finally:
+            self.boton_ia.enable()
+        if not prueba_manual.hay_prueba(receta):
+            ui.notify("The AI did not suggest a test for this request", type="info")
+            return
+        armada = prueba_manual.aplicar(dict(receta, _mapa=censurado["mapa"]), texto)
+        if armada["herramienta"] == "intruder" and self.a_fuzzer:
+            self.a_fuzzer(armada)
+            ui.notify(f"Test set up in Intruder · {armada['posiciones']} position(s), "
+                      f"{len(armada['payloads'])} payloads. Review it and click Start attack.",
+                      type="positive")
+        else:
+            self.cargar(armada["texto"])
+            extra = (" (Intruder test: open Intruder to run the payloads)"
+                     if armada["herramienta"] == "intruder" else "")
+            self.info.text = f"AI test ready{extra}. Review it and click Send."
+            if armada["nota"]:
+                ui.notify(armada["nota"], type="info", timeout=8000)
+
+    async def _vista_previa_prueba(self, censurado) -> bool:
+        with ui.dialog() as dialogo, ui.card().classes("w-full max-w-5xl"):
+            with ui.row().classes("w-full items-center"):
+                ui.label("Ask AI to set up a test · preview").classes("text-lg")
+                ui.space()
+                ui.button("Cancel", on_click=lambda: dialogo.submit(False)).props("flat")
+                ui.button("Send", on_click=lambda: dialogo.submit(True)).props("color=primary")
+            ui.label(f"Sends this redacted request to {ia_claude.NOMBRE} and applies its test recipe "
+                     "to the real request here. Nothing is sent to the target.").classes("text-sm")
+            ui.label(censurar.resumen(censurado["conteo"])).classes("text-sm")
+            ui.label("Redaction is pattern-based and can miss something. Check that the program "
+                     "allows external AI.").classes("text-xs text-amber-800")
+            caja_texto("Redacted request", editable=False, filas=18).value = censurado["texto"]
+        enviar = await dialogo is True
+        dialogo.delete()
+        return enviar
 
     async def enviar(self):
         # Aviso de seguridad: si la URL está fuera de scope, se pide confirmación

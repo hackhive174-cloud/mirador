@@ -169,7 +169,7 @@ def pagina():
             # (ej: cambiar siempre el valor de una cookie)
             Reglas()
         with ui.tab_panel("repeater"):
-            partes["repeater"] = Repetidor()
+            partes["repeater"] = Repetidor(a_fuzzer_prueba)
         with ui.tab_panel("fuzzer"):
             partes["fuzzer"] = Fuzzer()
         with ui.tab_panel("disco"):

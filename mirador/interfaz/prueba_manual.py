@@ -74,6 +74,12 @@ def validar(receta) -> dict:
     payloads = [p.strip() for p in (receta.get("payloads") or [])
                 if isinstance(p, str) and p.strip()][:MAX_PAYLOADS]
     modo = receta.get("modo") if receta.get("modo") in fuzzer.intruder.MODOS else "sniper"
+    # Para Intruder la IA a veces manda "param-set" sin valor donde quería una "posicion"
+    # (marcar el parámetro para los payloads): se corrige para que el § termine puesto.
+    if herramienta == "intruder":
+        for c in cambios:
+            if c["tipo"] == "param-set" and not c["valor"] and c["ubicacion"] in ("query", "body"):
+                c["tipo"] = "posicion"
     return {"herramienta": herramienta, "nota": _texto(receta.get("nota")),
             "cambios": cambios, "payloads": payloads, "modo": modo}
 

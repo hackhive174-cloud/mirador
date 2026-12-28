@@ -34,6 +34,18 @@ class TestValidar(unittest.TestCase):
         self.assertEqual(r["payloads"], ["a", "b"])
         self.assertEqual(r["modo"], "cluster")
 
+    def test_intruder_param_set_vacio_se_vuelve_posicion(self):
+        r = prueba_manual.validar(receta(herramienta="intruder", payloads=["1", "2"],
+            cambios=[{"tipo": "param-set", "ubicacion": "query", "nombre": "id", "valor": ""}]))
+        self.assertEqual(r["cambios"][0]["tipo"], "posicion")
+        a = prueba_manual.aplicar(r, REAL)
+        self.assertEqual(a["texto"].count(intruder.MARCA), 2)
+
+    def test_intruder_param_set_con_valor_no_cambia(self):
+        r = prueba_manual.validar(receta(herramienta="intruder",
+            cambios=[{"tipo": "param-set", "ubicacion": "query", "nombre": "id", "valor": "6"}]))
+        self.assertEqual(r["cambios"][0]["tipo"], "param-set")
+
     def test_hay_prueba(self):
         self.assertFalse(prueba_manual.hay_prueba(receta()))                 # sin cambios ni payloads
         self.assertFalse(prueba_manual.hay_prueba(receta(herramienta="ninguna",

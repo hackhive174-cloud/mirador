@@ -2447,3 +2447,22 @@ y una buena nota; al aplicarla, el template quedó con § y la cookie real. **No
 **Límites**
 - **IA-8.** La receta es una sugerencia: revisá la petición antes de Send, sobre todo si cambia estado.
 - **IA-9.** Un `param-set`/`posicion` sobre un parámetro que no está en la petición no hace nada (se ignora).
+
+## Repeater — Ask AI to set up a test
+
+El Repeater suma el botón **Ask AI to set up a test**: censura la petición que tengas cargada, se la
+manda a la IA pidiéndole SOLO una receta (sin veredicto) y la aplica sobre la petición real de la caja.
+Sirve para cualquier request, no solo los de Issues. Sigue sin enviar nada al objetivo.
+
+**Pasos** (reiniciar la interfaz antes)
+1. Cargá una request en el Repeater (desde Historial/Issues o a mano) y apretá **Ask AI to set up a test**.
+2. [ ] Se abre la vista previa con el texto censurado y Cancel/Send arriba. **Cancel**: no pasa nada.
+3. **Send**: [ ] si es un test de un request, la caja queda con los cambios aplicados y tus cookies reales;
+   [ ] si es de lista, se abre el Intruder con § y payloads. Nada se envió.
+4. Una request sin nada claro que probar: [ ] avisa que la IA no sugirió test.
+
+**Lo que probé yo:** tests OK (462 de interfaz, 38 de motor). Repeater con click real y motor simulado:
+la receta se aplicó a la caja (Origin puesto, token quitado, cookie real intacta) y al motor viajó el
+texto censurado (sin el secreto). Con **Claude real**, un perfil con `user_id`: propuso Intruder con
+payloads de ids cercanos; se normalizó el `param-set` vacío a posición y el § quedó puesto. **No** hice
+clicks en un navegador.
