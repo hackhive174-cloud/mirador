@@ -39,7 +39,13 @@ SCHEMA = {
 
 
 class ErrorIA(Exception):
-    """No se pudo revisar. El mensaje se muestra en la UI, por eso va en inglés."""
+    """No se pudo revisar. El mensaje se muestra en la UI, por eso va en inglés.
+    corta=True: va a fallar igual con cualquier otro issue (sin sesión, sin cuota), así que
+    una tanda no tiene que seguir."""
+
+    def __init__(self, mensaje, corta=False):
+        super().__init__(mensaje)
+        self.corta = corta
 
 
 # ---------- Qué se puede revisar ----------
@@ -68,7 +74,7 @@ def guia(clase, ruta=RUTA_SKILL) -> str:
     try:
         texto = Path(ruta).read_text(encoding="utf-8")
     except OSError as error:
-        raise ErrorIA("Review guide not found (.claude/skills/revisar-issue/SKILL.md)") from error
+        raise ErrorIA("Review guide not found (.claude/skills/revisar-issue/SKILL.md)", corta=True) from error
     general, propia = "", ""
     for seccion in re.split(r"^## ", texto, flags=re.M)[1:]:
         titulo, _, cuerpo = seccion.partition("\n")
@@ -78,7 +84,7 @@ def guia(clase, ruta=RUTA_SKILL) -> str:
             if clase in [c.strip() for c in titulo[len("Clases:"):].split(",")]:
                 propia = cuerpo.strip()
     if not general:
-        raise ErrorIA("The review guide has no 'General' section")
+        raise ErrorIA("The review guide has no 'General' section", corta=True)
     return general + (f"\n\nGuía para la clase {clase}:\n{propia}" if propia else "")
 
 

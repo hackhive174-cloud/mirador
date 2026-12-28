@@ -60,11 +60,12 @@ def chequear_suscripcion(claude, entorno, correr=_correr) -> None:
     try:
         datos = json.loads(correr([claude, "auth", "status", "--json"], "", entorno, 60).stdout)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        raise ErrorIA("Could not check the Claude Code session") from error
+        raise ErrorIA("Could not check the Claude Code session", corta=True) from error
     if not datos.get("loggedIn"):
-        raise ErrorIA("Claude Code is not logged in: run `claude` in a terminal and use /login")
+        raise ErrorIA("Claude Code is not logged in: run `claude` in a terminal and use /login",
+                      corta=True)
     if datos.get("authMethod") not in METODOS_SUSCRIPCION:
-        raise ErrorIA("Claude Code would not use your subscription. Nothing was sent")
+        raise ErrorIA("Claude Code would not use your subscription. Nothing was sent", corta=True)
 
 
 def armar_comando(claude, sistema, schema) -> list:
@@ -84,7 +85,7 @@ def leer_salida(salida):
     if datos.get("is_error"):
         # Acá llegan, por ejemplo, la cuota agotada o la sesión vencida
         detalle = str(datos.get("result") or datos.get("subtype") or "unknown error")
-        raise ErrorIA(f"Claude: {detalle[:300]}")
+        raise ErrorIA(f"Claude: {detalle[:300]}", corta=True)
     return datos.get("structured_output") or datos.get("result") or ""
 
 
@@ -92,7 +93,7 @@ def preguntar(sistema, usuario, schema, correr=_correr):
     """Una pregunta a Claude. Bloquea hasta que contesta: llamarla en un hilo."""
     claude = ruta_claude()
     if not claude:
-        raise ErrorIA("Claude Code was not found on this PC")
+        raise ErrorIA("Claude Code was not found on this PC", corta=True)
     entorno = entorno_suscripcion()
     chequear_suscripcion(claude, entorno, correr)
     try:
@@ -100,7 +101,7 @@ def preguntar(sistema, usuario, schema, correr=_correr):
     except subprocess.TimeoutExpired as error:
         raise ErrorIA(f"Claude did not answer in {TIMEOUT} seconds") from error
     except OSError as error:
-        raise ErrorIA("Could not start Claude Code") from error
+        raise ErrorIA("Could not start Claude Code", corta=True) from error
     if not proceso.stdout.strip():
         raise ErrorIA(f"Claude Code failed (exit code {proceso.returncode})")
     return leer_salida(proceso.stdout)

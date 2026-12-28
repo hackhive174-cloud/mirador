@@ -9,15 +9,15 @@
 # cada página se pone al día con un timer que compara versiones.
 
 import asyncio
-import json
 from collections import Counter
 
 from nicegui import background_tasks, ui
 
 from mirador.guardado import db
 from mirador.interfaz import (censurar, escaner, http_crudo, ia_claude, pruebas_activas,
-                               revisar, revision_ia, scope)
+                               revisar, revision_ia, scope, tanda_ia)
 from mirador.interfaz.comun import caja_texto, confirmar_fuera_scope, ver_peticion_respuesta
+from mirador.interfaz.tanda_ia import REVISANDO, TANDA
 
 CLAVE_ENCENDIDO = "escaner_encendido"  # interruptor on/off, guardado en "ajustes"
 INTERVALO = 2.0   # segundos entre pasadas del bucle
@@ -46,9 +46,6 @@ COLORES_PRUEBA = {"confirmado": "text-red-700", "no-confirmado": "text-gray-600"
 
 COLORES_IA = {"probable": "text-red-700", "dudoso": "text-amber-800", "no-paga": "text-gray-600",
               "falso-positivo": "text-gray-600"}
-
-# Issues que la IA está revisando ahora (uno solo para todo el programa, como ESCANEO)
-REVISANDO = set()
 
 # El tacho de cada fila (como en History). "@click.stop" para no abrir el detalle.
 CELDA_BORRAR = """
@@ -123,6 +120,8 @@ class Issues:
         self.elegido = None            # id del hallazgo elegido
         self.elegido_peticion = None   # id de su petición
         self.por_id = {}               # id de hallazgo -> fila completa (con id_peticion, evidencia)
+        self.ia_vista = None           # qué se mostró de la IA en el detalle abierto
+        self.faltan_ia = []            # issues visibles que la IA todavía no revisó
 
         arrancar_bucle()
 
@@ -159,6 +158,15 @@ class Issues:
                 ui.button("Cancel", on_click=lambda: self.dialogo.submit(False)).props("flat")
                 ui.button("Delete", on_click=lambda: self.dialogo.submit(True)).props("color=red")
 
+        # Tanda de IA: a la derecha, justo arriba de la tabla
+        with ui.row().classes("w-full items-center justify-end gap-3"):
+            self.ia_girando = ui.spinner(size="sm")
+            self.ia_progreso = ui.label("").classes("text-sm text-gray-600")
+            self.ia_stop = ui.button("Stop", icon="stop", on_click=self.detener_tanda
+                                     ).props("flat dense color=red")
+            self.ia_todos = ui.button("Review all with AI", icon="psychology",
+                                      on_click=self.revisar_todos).props("color=primary dense")
+
         self.tabla = ui.table(
             columns=COLUMNAS, rows=[], row_key="id",
             pagination={"rowsPerPage": 25, "sortBy": "severidad", "descending": True},
@@ -192,6 +200,9 @@ class Issues:
             return
         self.version_vista = ESCANEO.version
         self.dibujar_tabla()
+        # Si la IA empezó o terminó con el issue que está abierto, se actualiza su detalle
+        if self.elegido in self.por_id and self._estado_ia(self.por_id[self.elegido]) != self.ia_vista:
+            self.mostrar(self.elegido)
 
     def dibujar_tabla(self, *_):
         con = db.conectar()
@@ -237,6 +248,18 @@ class Issues:
         elif self.solo_scope.value and not self.scope_visto[0]:
             texto += " · no include rules in Scope: showing all"
         self.resumen.text = texto
+        self.faltan_ia = tanda_ia.candidatos(self.por_id.values(), self.scope_visto)
+        self._dibujar_tanda()
+
+    def _dibujar_tanda(self):
+        self.ia_girando.visible = self.ia_stop.visible = TANDA.corriendo
+        self.ia_progreso.text = TANDA.progreso
+        self.ia_todos.text = f"Review all with AI ({len(self.faltan_ia)})"
+        self.ia_todos.enabled = bool(self.faltan_ia) and not TANDA.corriendo
+
+    @staticmethod
+    def _estado_ia(f):
+        return f["id"], f["ia_fecha"], f["id"] in REVISANDO
 
     # ---------- Detalle y acciones ----------
 
@@ -247,6 +270,7 @@ class Issues:
             return
         self.elegido = id_hallazgo
         self.elegido_peticion = f["id_peticion"]
+        self.ia_vista = self._estado_ia(f)
         self.boton_repeater.enable()
         self.boton_historial.enable()
         self.titulo.text = f"{f['severidad'].upper()} · {f['nombre']}"
@@ -421,14 +445,8 @@ class Issues:
         self._redibujar_detalle(id_hallazgo)
         aviso, tipo = "", "positive"
         try:
-            r = await asyncio.to_thread(revision_ia.revisar, f["clase"], datos["texto"],
-                                        ia_claude.preguntar)
-            con = db.conectar()
-            try:
-                db.guardar_revision_ia(con, id_hallazgo, r["veredicto"],
-                                       json.dumps(r, ensure_ascii=False), ia_claude.NOMBRE)
-            finally:
-                con.close()
+            r = await asyncio.to_thread(tanda_ia.revisar_y_guardar, id_hallazgo, f["clase"],
+                                        datos["texto"], ia_claude.preguntar, ia_claude.NOMBRE)
             aviso = f"AI opinion: {revision_ia.VEREDICTOS[r['veredicto']]}"
         except revision_ia.ErrorIA as error:
             aviso, tipo = str(error), "negative"
@@ -439,6 +457,59 @@ class Issues:
         self._redibujar_detalle(id_hallazgo)
         with self.detalle:   # el botón que disparó esto ya no existe: se redibujó
             ui.notify(aviso, type=tipo)
+
+    # ----- En tanda (Review all with AI) -----
+
+    async def revisar_todos(self):
+        """Todos los issues que muestran los filtros (de todas las páginas de la tabla), nuevos,
+        en scope y sin opinión de la IA. Primero muestra los textos."""
+        if TANDA.corriendo or not self.faltan_ia:
+            return
+        self.ia_todos.enabled = False
+        self.ia_progreso.text = "Preparing the redacted texts..."
+        try:
+            items = await asyncio.to_thread(tanda_ia.preparar, list(self.faltan_ia))
+        finally:
+            self._dibujar_tanda()
+        if not items:
+            ui.notify("There is nothing to review", type="warning")
+            return
+        if await self._vista_previa_tanda(items) and not TANDA.corriendo:
+            background_tasks.create(TANDA.correr(items, ia_claude.preguntar, ia_claude.NOMBRE,
+                                                 ESCANEO.cambio), name="tanda_ia")
+
+    async def _vista_previa_tanda(self, items) -> bool:
+        """Cuántos son y el texto de cada uno. True si el usuario apretó Send all."""
+        textos = {i["id"]: i for i in items}
+        with ui.dialog() as dialogo, ui.card().classes("w-full max-w-5xl"):
+            # Los botones van arriba: abajo quedaban fuera de la pantalla
+            with ui.row().classes("w-full items-center"):
+                ui.label(f"Review {len(items)} issues with AI").classes("text-lg")
+                ui.space()
+                ui.button("Cancel", on_click=lambda: dialogo.submit(False)).props("flat")
+                ui.button(f"Send all ({len(items)})", on_click=lambda: dialogo.submit(True)
+                          ).props("color=primary")
+            ui.label(f"Sends {len(items)} redacted texts to {ia_claude.NOMBRE}, one at a time (about "
+                     "10 seconds each). They leave your PC and use your Claude subscription quota. "
+                     "You can stop at any time.").classes("text-sm")
+            ui.label("Redaction is pattern-based and can miss something: check some texts before "
+                     "sending. Check that the program allows external AI.").classes("text-xs text-amber-800")
+
+            def ver(e):
+                caja.value = textos[e.value]["texto"]
+                resumen.text = censurar.resumen(textos[e.value]["conteo"])
+            ui.select({i["id"]: f"#{i['id']} · {i['clase']} · {i['url'][:90]}" for i in items},
+                      value=items[0]["id"], label="Text to preview", on_change=ver).classes("w-full")
+            resumen = ui.label(censurar.resumen(items[0]["conteo"])).classes("text-sm")
+            caja = caja_texto("Redacted text", editable=False, filas=16)
+            caja.value = items[0]["texto"]
+        enviar = await dialogo is True
+        dialogo.delete()
+        return enviar
+
+    def detener_tanda(self):
+        TANDA.detener()
+        ESCANEO.cambio()
 
     def _redibujar_detalle(self, id_hallazgo):
         """Solo si ese issue sigue abierto: mientras la IA piensa se puede mirar otro."""

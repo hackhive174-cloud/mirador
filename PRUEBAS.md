@@ -2398,3 +2398,26 @@ probable, y avisó del intento. Tardó entre 7 y 10 s cada uno. **No** mandé tr
 **Límites**
 - **IA-4.** Cuatro casos no miden qué tan seguido acierta. Tomalo como una opinión, no como prueba.
 - **IA-5.** Si se cierra la interfaz mientras revisa, esa opinión se pierde y hay que pedirla de nuevo.
+
+## Issues — Review with AI, fase 3: revisar todos en tanda
+
+Botón **Review all with AI (N)** arriba de la tabla, a la derecha. Revisa los issues que muestran los
+filtros (de todas las páginas de la tabla) que estén en scope, en State `nuevo` y sin opinión de la IA.
+Van de a uno y cada opinión se guarda al llegar. Sigue sin cambiar el **State**. No toca el motor.
+
+**Pasos** (reiniciar la interfaz antes)
+1. Issues > **Review all with AI**: [ ] dice cuántos son; [ ] el selector muestra el texto de cada uno.
+2. **Cancel**: [ ] no se manda nada. De nuevo, **Send all**: [ ] "AI reviewing 1 of N..." y la columna
+   **AI** se va llenando sola.
+3. **Stop** a mitad: [ ] termina el que está en curso y para; [ ] lo hecho queda; [ ] el número del botón
+   bajó y al apretarlo sigue con los que faltan.
+4. Recargá la página mientras corre: [ ] sigue avanzando.
+5. Filtrá por **Medium**: [ ] el número del botón cuenta solo esos.
+
+**Lo que probé yo:** tests OK (444 de interfaz, 38 de motor) y la pestaña real con base temporal y motor
+simulado: vista previa, Cancel, Send all, Stop, retomar. **No** corrí una tanda con Claude real ni hice
+clicks en un navegador.
+
+**Límites**
+- **IA-6.** Si se acaba la cuota o se vence la sesión, la tanda se corta y lo dice. También con 3 fallas seguidas.
+- **IA-7.** Cerrar la interfaz corta la tanda. Lo revisado queda; el resto se pide de nuevo con el botón.
